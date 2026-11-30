@@ -91,7 +91,7 @@ class ChunkWorker {
       final effectiveMaxRetries = isGoogleVideo ? math.max(maxRetries, 8) : maxRetries;
       final gvState = isGoogleVideo ? GoogleVideoWindowState(url) : null;
       var retries = 0;
-      var consecutiveZeroProgressTimeouts = 0;
+      var consecutiveZeroProgressErrors = 0;
 
       while (!isPaused() && !isCancelled()) {
         resetNonRangeStream();
@@ -138,7 +138,7 @@ class ChunkWorker {
             throw HttpException('Premature EOF at byte ${chunk.currentByte} of ${chunk.endByte + 1}');
           }
           retries = 0;
-          consecutiveZeroProgressTimeouts = 0;
+          consecutiveZeroProgressErrors = 0;
         } on ChunkWorkerException {
           rethrow;
         } catch (error) {
@@ -148,13 +148,12 @@ class ChunkWorker {
           final madeKeptProgress = supportsRanges && latest.endByte >= 0 && latest.currentByte > beforeByte;
           if (madeKeptProgress) {
             retries = 0;
-            consecutiveZeroProgressTimeouts = 0;
+            consecutiveZeroProgressErrors = 0;
           } else {
             retries++;
-            consecutiveZeroProgressTimeouts =
-                (isGoogleVideo && error is TimeoutException) ? consecutiveZeroProgressTimeouts + 1 : 0;
+            if (isGoogleVideo) consecutiveZeroProgressErrors++;
           }
-          if (retries > effectiveMaxRetries || (isGoogleVideo && consecutiveZeroProgressTimeouts >= 2)) {
+          if (retries > effectiveMaxRetries || (isGoogleVideo && consecutiveZeroProgressErrors >= 2)) {
             updateChunk((c) => c.copyWith(status: ChunkStatus.failed, errorMsg: error.toString()));
             final failed = readChunk();
             throw ChunkWorkerException(
@@ -211,15 +210,15 @@ class ChunkWorker {
     StreamSubscription<List<int>>? activeSub;
     Timer? stallTimer;
     var receivedAnyData = false;
+    var aborted = false;
     final done = Completer<void>();
 
     void abort([Object? error]) {
+      aborted = true;
       stallTimer?.cancel();
       stallTimer = null;
       activeSub?.cancel();
-      try {
-        activeReq?.abort();
-      } catch (_) {}
+      try { activeReq?.abort(); } catch (_) {}
       if (!done.isCompleted) {
         if (error != null) {
           done.completeError(error);
@@ -231,20 +230,20 @@ class ChunkWorker {
 
     void resetStallTimer() {
       stallTimer?.cancel();
-      if (done.isCompleted || isPaused() || isCancelled()) return;
-      final effectiveTimeout = (isGoogleVideo &&
-              !receivedAnyData &&
-              stallTimeout > const Duration(seconds: 12))
+      if (aborted || done.isCompleted || isPaused() || isCancelled()) return;
+      final effectiveTimeout = (isGoogleVideo && !receivedAnyData && stallTimeout > const Duration(seconds: 12))
           ? const Duration(seconds: 12)
           : stallTimeout;
       stallTimer = Timer(effectiveTimeout, () {
-        if (done.isCompleted || isPaused() || isCancelled()) return;
+        if (aborted || done.isCompleted || isPaused() || isCancelled()) return;
         abort(TimeoutException('Chunk stream stalled', effectiveTimeout));
       });
     }
 
     void abortHandler() => abort();
 
+    final effectiveReqTimeout =
+        (isGoogleVideo && requestTimeout > const Duration(seconds: 12)) ? const Duration(seconds: 12) : requestTimeout;
     registerAborter(abortHandler);
     try {
       final redir = await HttpClientFactory.openWithCookieRedirects(
@@ -252,13 +251,12 @@ class ChunkWorker {
         method: 'GET',
         uri: Uri.parse(targetUrl),
         headers: headers,
-        rangeHeader: (isRanged && !isGoogleVideo)
-            ? 'bytes=$rangeStart-${snapshot.endByte}'
-            : null,
-        timeout: requestTimeout,
-        onActiveRequest: (r) => activeReq = r,
-        shouldAbort: () => isPaused() || isCancelled(),
+        rangeHeader: (isRanged && !isGoogleVideo) ? 'bytes=$rangeStart-${snapshot.endByte}' : null,
+        timeout: effectiveReqTimeout,
+        onActiveRequest: (r) { activeReq = r; if (aborted) { try { r?.abort(); } catch (_) {} } },
+        shouldAbort: () => aborted || isPaused() || isCancelled(),
       );
+      if (aborted || isPaused() || isCancelled()) { try { activeReq?.abort(); } catch (_) {} return; }
       final resp = redir.response;
       await _validateResponse(resp, isRanged, isGoogleVideo, rangeStart);
       if (isRanged && gvState != null) gvState.recordRedirect(redir.finalUri, targetUrl);

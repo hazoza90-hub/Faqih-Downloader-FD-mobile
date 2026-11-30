@@ -48,7 +48,8 @@ abstract final class HttpClientFactory {
       final preferredType = preferredAddressTypeForUri(uri);
       if (preferredType != null) {
         try {
-          final addrs = await InternetAddress.lookup(uri.host, type: preferredType);
+          final addrs = await InternetAddress.lookup(uri.host, type: preferredType)
+              .timeout(const Duration(seconds: 4));
           if (addrs.isNotEmpty) {
             if (!isHttps) {
               return Socket.startConnect(addrs.first, port);

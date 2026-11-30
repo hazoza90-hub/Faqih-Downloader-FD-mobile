@@ -303,18 +303,19 @@ class TurboDownloadEngine {
         rateLimiter: _rateLimiter,
         onBytesWritten: _speedTracker.recordBytes,
         isPaused: () => _isPaused,
-        isCancelled: () => _isCancelled,
+        isCancelled: () => _isCancelled || _fatalError != null,
         registerAborter: _aborters.add,
         unregisterAborter: _aborters.remove,
       );
     } catch (error) {
-      if (_isPaused || _isCancelled) return;
-      _fatalError ??= error;
+      if (_isPaused || _isCancelled || _fatalError != null) return;
+      _fatalError = error;
       if (error is ChunkWorkerException) {
         _fatalLinkExpired = error.linkExpired;
         _fatalHttpStatus = error.httpStatus;
       }
       _abortAllWorkers();
+      if (_injectedClient == null && !_shouldFallbackToSingleStream()) client.close(force: true);
     }
   }
 
@@ -389,9 +390,7 @@ class TurboDownloadEngine {
 
   void _abortAllWorkers() {
     for (final abort in _aborters.toList(growable: false)) {
-      try {
-        abort();
-      } catch (_) {}
+      try { abort(); } catch (_) {}
     }
   }
 
