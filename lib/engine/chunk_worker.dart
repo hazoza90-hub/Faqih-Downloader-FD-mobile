@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import '../core/models/download_chunk.dart';
+import 'googlevideo_window_helper.dart';
 import 'http_client_factory.dart';
 import 'token_bucket_rate_limiter.dart';
 
@@ -31,19 +32,10 @@ class ChunkWorkerException implements Exception {
 
 /// Streams a single byte-range chunk (or unknown-length stream) to `.part_<id>`.
 class ChunkWorker {
-  static const int googleVideoWindowBytes = 10 * 1024 * 1024;
-
-  static bool isGoogleVideoUrl(String url) =>
-      (Uri.tryParse(url)?.host.toLowerCase() ?? '').contains('googlevideo.com');
-
-  static String buildGoogleVideoWindowUrl(String url, int startByte, int endByte) {
-    var cleaned = url
-        .replaceAll(RegExp(r'&(range|rn)=[^&]*', caseSensitive: false), '')
-        .replaceAll(RegExp(r'\?(range|rn)=[^&]*&', caseSensitive: false), '?')
-        .replaceAll(RegExp(r'\?(range|rn)=[^&]*$', caseSensitive: false), '');
-    final sep = cleaned.contains('?') ? '&' : '?';
-    return '$cleaned${sep}range=$startByte-$endByte';
-  }
+  static const int googleVideoWindowBytes = GoogleVideoWindowHelper.initialWindowBytes;
+  static bool isGoogleVideoUrl(String url) => GoogleVideoWindowHelper.isGoogleVideoUrl(url);
+  static String buildGoogleVideoWindowUrl(String url, int startByte, int endByte, {int? reqNum}) =>
+      GoogleVideoWindowHelper.buildWindowUrl(url, startByte, endByte, reqNum: reqNum);
 
   Future<void> run({
     required HttpClient httpClient,
@@ -76,13 +68,7 @@ class ChunkWorker {
       if (!isRanged && (chunk.downloadedBytes > 0 || raf.lengthSync() > 0)) {
         raf.truncateSync(0);
         raf.setPositionSync(0);
-        updateChunk(
-          (c) => c.copyWith(
-            downloadedBytes: 0,
-            status: ChunkStatus.active,
-            errorMsg: '',
-          ),
-        );
+        updateChunk((c) => c.copyWith(downloadedBytes: 0, status: ChunkStatus.active, errorMsg: ''));
         chunk = readChunk();
       }
     }
@@ -102,6 +88,8 @@ class ChunkWorker {
       updateChunk((c) => c.copyWith(status: ChunkStatus.active, errorMsg: ''));
 
       final isGoogleVideo = isGoogleVideoUrl(url);
+      final effectiveMaxRetries = isGoogleVideo ? math.max(maxRetries, 8) : maxRetries;
+      final gvState = isGoogleVideo ? GoogleVideoWindowState(url) : null;
       var retries = 0;
 
       while (!isPaused() && !isCancelled()) {
@@ -111,6 +99,7 @@ class ChunkWorker {
           break;
         }
         final beforeByte = chunk.currentByte;
+        final sw = Stopwatch()..start();
         try {
           await _streamOnce(
             httpClient: httpClient,
@@ -118,6 +107,7 @@ class ChunkWorker {
             headers: headers,
             supportsRanges: supportsRanges,
             isGoogleVideo: isGoogleVideo,
+            gvState: gvState,
             raf: raf,
             readChunk: readChunk,
             updateChunk: updateChunk,
@@ -130,8 +120,12 @@ class ChunkWorker {
             requestTimeout: requestTimeout,
             stallTimeout: stallTimeout,
           );
+          sw.stop();
           chunk = readChunk();
           if (isPaused() || isCancelled()) break;
+          if (gvState != null && chunk.currentByte > beforeByte) {
+            gvState.recordWindowSuccess(bytesRead: chunk.currentByte - beforeByte, elapsedMs: sw.elapsedMilliseconds);
+          }
           if (chunk.endByte == -1 || chunk.currentByte > chunk.endByte) {
             updateChunk((c) => c.copyWith(status: ChunkStatus.completed));
             break;
@@ -140,39 +134,34 @@ class ChunkWorker {
             throw const HttpException('Empty response during ranged chunk transfer');
           }
           if (!(supportsRanges && chunk.endByte >= 0)) {
-            throw HttpException(
-              'Premature EOF at byte ${chunk.currentByte} of ${chunk.endByte + 1}',
-            );
+            throw HttpException('Premature EOF at byte ${chunk.currentByte} of ${chunk.endByte + 1}');
           }
           retries = 0;
         } on ChunkWorkerException {
           rethrow;
         } catch (error) {
           if (isPaused() || isCancelled()) break;
-          retries++;
-          if (retries > maxRetries) {
-            updateChunk(
-              (c) => c.copyWith(
-                status: ChunkStatus.failed,
-                errorMsg: error.toString(),
-              ),
-            );
+          gvState?.resetBaseUrl();
+          if (readChunk().currentByte > beforeByte) {
+            retries = 0;
+          } else {
+            retries++;
+          }
+          if (retries > effectiveMaxRetries) {
+            updateChunk((c) => c.copyWith(status: ChunkStatus.failed, errorMsg: error.toString()));
             final failed = readChunk();
             throw ChunkWorkerException(
-              'Chunk #${failed.chunkId} failed after $maxRetries retries: $error',
-              httpStatus:
-                  error is _RetryableHttpException ? error.httpStatus : null,
+              'Chunk #${failed.chunkId} failed after $effectiveMaxRetries retries: $error',
+              httpStatus: error is _RetryableHttpException ? error.httpStatus : null,
             );
           }
-          final backoffMs = math.min(1500, 150 * (1 << (retries - 1)));
+          final backoffMs = retries <= 0 ? 100 : math.min(1500, 150 * (1 << (retries - 1)));
           await Future<void>.delayed(Duration(milliseconds: backoffMs));
         }
       }
 
       if (isPaused() && !isCancelled()) {
-        updateChunk(
-          (c) => c.isCompleted ? c : c.copyWith(status: ChunkStatus.pending),
-        );
+        updateChunk((c) => c.isCompleted ? c : c.copyWith(status: ChunkStatus.pending));
       }
     } finally {
       try {
@@ -190,6 +179,7 @@ class ChunkWorker {
     required Map<String, String> headers,
     required bool supportsRanges,
     required bool isGoogleVideo,
+    required GoogleVideoWindowState? gvState,
     required RandomAccessFile raf,
     required DownloadChunk Function() readChunk,
     required void Function(DownloadChunk Function(DownloadChunk current) updater)
@@ -206,12 +196,8 @@ class ChunkWorker {
     final snapshot = readChunk();
     final isRanged = supportsRanges && snapshot.endByte >= 0;
     final rangeStart = snapshot.currentByte;
-    final targetUrl = (isRanged && isGoogleVideo)
-        ? buildGoogleVideoWindowUrl(
-            url,
-            rangeStart,
-            math.min(snapshot.endByte, rangeStart + googleVideoWindowBytes - 1),
-          )
+    final targetUrl = (isRanged && gvState != null)
+        ? gvState.buildNextRequestUrl(rangeStart, snapshot.endByte)
         : url;
 
     HttpClientRequest? activeReq;
@@ -262,6 +248,7 @@ class ChunkWorker {
       );
       final resp = redir.response;
       await _validateResponse(resp, isRanged, isGoogleVideo, rangeStart);
+      if (isRanged && gvState != null) gvState.recordRedirect(redir.finalUri, targetUrl);
 
       resetStallTimer();
       activeSub = resp.listen(

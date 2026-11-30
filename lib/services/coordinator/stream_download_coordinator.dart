@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../../core/models/download_chunk.dart';
 import '../../core/models/download_status.dart';
 import '../../core/utils/category_classifier.dart';
 import '../../core/utils/filename_sanitizer.dart';
@@ -38,13 +39,11 @@ class StreamDownloadCoordinator {
     DateTime Function()? clock,
   })  : _youtubeDl = youtubeDlChannel ?? YoutubeDlChannel(),
         _mediaStore = mediaStoreChannel ?? MediaStoreChannel(),
-        _ffmpeg =
-            ffmpegProcessor ?? FfmpegMediaProcessor(channel: youtubeDlChannel),
+        _ffmpeg = ffmpegProcessor ?? FfmpegMediaProcessor(channel: youtubeDlChannel),
         _subtitleProcessor = subtitleProcessor ?? SubtitleProcessor(),
         _fontProvisioner = fontProvisioner ?? SubtitleFontProvisioner(),
         _history = historyManager,
-        _runnerFactory =
-            runnerFactory ?? CoordinatorHelpers.defaultRunnerFactory,
+        _runnerFactory = runnerFactory ?? CoordinatorHelpers.defaultRunnerFactory,
         _hasCustomRunner = runnerFactory != null,
         _hasCustomResolver = htmlResolver != null,
         _htmlResolver = htmlResolver ?? HtmlDownloadResolver(),
@@ -54,8 +53,7 @@ class StreamDownloadCoordinator {
         _state = DownloadJobState.fromRequest(
           request,
           createdAt: (clock ?? (() => DateTime.now().toUtc()))(),
-          category:
-              request.categorySubFolder ?? classifyCategory(request.title),
+          category: request.categorySubFolder ?? classifyCategory(request.title),
         );
 
   final DownloadJobRequest request;
@@ -86,20 +84,14 @@ class StreamDownloadCoordinator {
   Future<DownloadJobState> start() async {
     try {
       final workDir = await _mediaStore.getAppWorkDir();
-      final jobDir = p.join(
-        workDir,
-        'job_${sanitizeFilename(request.id, fallback: 'job')}',
-      );
+      final jobDir = p.join(workDir, 'job_${sanitizeFilename(request.id, fallback: 'job')}');
       _jobDirPath = jobDir;
       await Directory(jobDir).create(recursive: true);
 
       _emitState(_state.copyWith(phase: DownloadPhase.probing, progress: 0.0));
       unawaited(_saveHistory(DownloadStatus.probing).catchError((_) {}));
 
-      final acquirer = MediaStreamAcquirer(
-        youtubeDl: _youtubeDl,
-        runnerFactory: _runnerFactory,
-      );
+      final acquirer = MediaStreamAcquirer(youtubeDl: _youtubeDl, runnerFactory: _runnerFactory);
       final plan = request.isMediaJob
           ? await _executeMediaJob(jobDir, workDir, acquirer)
           : await _executeDirectJob(jobDir, acquirer);
@@ -112,6 +104,8 @@ class StreamDownloadCoordinator {
         speedBytesPerSec: 0.0,
         etaSeconds: 0.0,
         category: plan.category,
+        chunks: const <DownloadChunk>[],
+        chunkTotalBytes: 0,
       ));
 
       final exported = await _mediaStore.exportToDownloads(
@@ -123,8 +117,7 @@ class StreamDownloadCoordinator {
         deleteSource: true,
       );
 
-      final finalSize =
-          exported.sizeBytes > 0 ? exported.sizeBytes : _state.totalBytes;
+      final finalSize = exported.sizeBytes > 0 ? exported.sizeBytes : _state.totalBytes;
       final completed = _state.copyWith(
         phase: DownloadPhase.completed,
         status: DownloadStatus.completed,
@@ -136,6 +129,8 @@ class StreamDownloadCoordinator {
         exportedUri: exported.uri,
         exportedDisplayPath: exported.displayPath,
         category: plan.category,
+        chunks: const <DownloadChunk>[],
+        chunkTotalBytes: 0,
         clearErrorMessage: true,
       );
       _emitState(completed);
@@ -223,18 +218,12 @@ class StreamDownloadCoordinator {
     MediaStreamAcquirer acquirer,
   ) async {
     final targetUrl = HtmlCandidateParser.normalizeDirectUrl(request.url);
-    final skipResolve =
-        request.skipHtmlResolve || UrlDetector.isDirectDownloadUrl(targetUrl);
+    final skipResolve = request.skipHtmlResolve || UrlDetector.isDirectDownloadUrl(targetUrl);
     final resolved = (!skipResolve && (_hasCustomResolver || !_hasCustomRunner))
-        ? await CoordinatorHelpers.resolveDirectTarget(
-            _htmlResolver,
-            url: targetUrl,
-            headers: request.headers,
-          )
+        ? await CoordinatorHelpers.resolveDirectTarget(_htmlResolver, url: targetUrl, headers: request.headers)
         : null;
 
-    final effectiveUrl =
-        (resolved != null && resolved.url.isNotEmpty) ? resolved.url : targetUrl;
+    final effectiveUrl = (resolved != null && resolved.url.isNotEmpty) ? resolved.url : targetUrl;
     final effectiveHeaders = resolved != null && resolved.headers.isNotEmpty
         ? <String, String>{...request.headers, ...resolved.headers}
         : request.headers;
@@ -298,6 +287,8 @@ class StreamDownloadCoordinator {
           downloadedBytes: downloaded > 0 ? downloaded : _state.downloadedBytes,
           totalBytes: total > 0 ? total : _state.totalBytes,
           speedBytesPerSec: speed,
+          chunks: const <DownloadChunk>[],
+          chunkTotalBytes: 0,
         ));
       },
     );
@@ -319,6 +310,8 @@ class StreamDownloadCoordinator {
           phase: phase,
           progress: progress ?? _state.progress,
           speedBytesPerSec: 0.0,
+          chunks: const <DownloadChunk>[],
+          chunkTotalBytes: 0,
         ));
       },
       onTrackProcess: (pid) => _activeProcessId = pid,
@@ -327,8 +320,7 @@ class StreamDownloadCoordinator {
     final cleanStem = sanitizeFilename(
       request.title,
       isClip: request.clipRange?.isActive ?? false,
-      hasSub: request.selectedSubtitle != null &&
-          request.subtitleMode != SubtitleMode.none,
+      hasSub: request.selectedSubtitle != null && request.subtitleMode != SubtitleMode.none,
       hasDub: audioOpt != null && !audioOpt.isOriginal,
       fallback: 'media',
     );
@@ -351,6 +343,8 @@ class StreamDownloadCoordinator {
       totalBytes: snap.totalBytes,
       speedBytesPerSec: snap.speedBytesPerSec,
       etaSeconds: snap.etaSeconds,
+      chunks: snap.chunks,
+      chunkTotalBytes: snap.totalBytes,
     ));
   }
 

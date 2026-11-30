@@ -171,6 +171,7 @@ class _MediaOptionsSheetState extends State<MediaOptionsSheet> {
       headers: widget.streamInfo.videoHeaders,
       platform: widget.streamInfo.platform,
       durationSec: widget.streamInfo.durationSec,
+      thumbnailUrl: widget.streamInfo.thumbnailUrl,
       subtitlePosition: s?.subtitlePosition ?? 'bottom',
       subtitleFontSize: s?.subtitleFontSize ?? 20,
     );

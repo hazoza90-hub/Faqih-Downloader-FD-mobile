@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../../core/config/app_constants.dart';
 import '../../core/models/audio_track.dart';
 import '../../core/models/clip_range.dart';
+import '../../core/models/download_chunk.dart';
 import '../../core/models/download_status.dart';
 import '../../core/models/subtitle_track.dart';
 import '../../core/models/video_format_option.dart';
@@ -86,6 +87,7 @@ class DownloadJobRequest {
     this.forceMediaPipeline = false,
     this.preferredVideoHeight = 0,
     this.skipHtmlResolve = false,
+    this.thumbnailUrl = '',
   });
 
   final String id;
@@ -112,6 +114,7 @@ class DownloadJobRequest {
   final bool forceMediaPipeline;
   final int preferredVideoHeight;
   final bool skipHtmlResolve;
+  final String thumbnailUrl;
 
   bool get isMediaJob =>
       selectedVideoFormat != null ||
@@ -126,6 +129,7 @@ class DownloadJobRequest {
     bool? forceMediaPipeline,
     int? preferredVideoHeight,
     bool? skipHtmlResolve,
+    String? thumbnailUrl,
   }) {
     return DownloadJobRequest(
       id: id,
@@ -153,6 +157,7 @@ class DownloadJobRequest {
       forceMediaPipeline: forceMediaPipeline ?? this.forceMediaPipeline,
       preferredVideoHeight: preferredVideoHeight ?? this.preferredVideoHeight,
       skipHtmlResolve: skipHtmlResolve ?? this.skipHtmlResolve,
+      thumbnailUrl: thumbnailUrl ?? this.thumbnailUrl,
     );
   }
 }
@@ -178,6 +183,9 @@ class DownloadJobState {
     required this.createdAt,
     this.platform = 'Direct',
     this.resolution,
+    this.thumbnailUrl = '',
+    this.chunks = const <DownloadChunk>[],
+    this.chunkTotalBytes = 0,
   });
 
   factory DownloadJobState.fromRequest(
@@ -206,6 +214,7 @@ class DownloadJobState {
       createdAt: createdAt ?? DateTime.now().toUtc(),
       platform: request.platform,
       resolution: request.selectedVideoFormat?.resolutionLabel,
+      thumbnailUrl: request.thumbnailUrl,
     );
   }
 
@@ -226,6 +235,9 @@ class DownloadJobState {
   final DateTime createdAt;
   final String platform;
   final String? resolution;
+  final String thumbnailUrl;
+  final List<DownloadChunk> chunks;
+  final int chunkTotalBytes;
 
   DownloadJobState copyWith({
     String? title,
@@ -242,6 +254,9 @@ class DownloadJobState {
     String? exportedDisplayPath,
     String? category,
     String? resolution,
+    String? thumbnailUrl,
+    List<DownloadChunk>? chunks,
+    int? chunkTotalBytes,
   }) {
     final nextPhase = phase ?? this.phase;
     return DownloadJobState(
@@ -263,6 +278,9 @@ class DownloadJobState {
       createdAt: createdAt,
       platform: platform,
       resolution: resolution ?? this.resolution,
+      thumbnailUrl: thumbnailUrl ?? this.thumbnailUrl,
+      chunks: chunks ?? this.chunks,
+      chunkTotalBytes: chunkTotalBytes ?? this.chunkTotalBytes,
     );
   }
 }

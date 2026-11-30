@@ -197,6 +197,7 @@ class VaultStorageActions {
         categorySubFolder: request.categorySubFolder,
         platform: request.platform,
         durationSec: request.durationSec,
+        thumbnailUrl: request.thumbnailUrl,
         customSaveTreeUri: settings.customSaveTreeUri,
         autoCategorizeFolders: settings.autoCategorizeFolders,
         subtitlePosition: settings.subtitlePosition,
