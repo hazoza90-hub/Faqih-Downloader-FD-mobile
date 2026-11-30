@@ -91,6 +91,7 @@ class ChunkWorker {
       final effectiveMaxRetries = isGoogleVideo ? math.max(maxRetries, 8) : maxRetries;
       final gvState = isGoogleVideo ? GoogleVideoWindowState(url) : null;
       var retries = 0;
+      var consecutiveZeroProgressTimeouts = 0;
 
       while (!isPaused() && !isCancelled()) {
         resetNonRangeStream();
@@ -137,20 +138,23 @@ class ChunkWorker {
             throw HttpException('Premature EOF at byte ${chunk.currentByte} of ${chunk.endByte + 1}');
           }
           retries = 0;
+          consecutiveZeroProgressTimeouts = 0;
         } on ChunkWorkerException {
           rethrow;
         } catch (error) {
           if (isPaused() || isCancelled()) break;
           gvState?.resetBaseUrl();
           final latest = readChunk();
-          final madeKeptProgress =
-              supportsRanges && latest.endByte >= 0 && latest.currentByte > beforeByte;
+          final madeKeptProgress = supportsRanges && latest.endByte >= 0 && latest.currentByte > beforeByte;
           if (madeKeptProgress) {
             retries = 0;
+            consecutiveZeroProgressTimeouts = 0;
           } else {
             retries++;
+            consecutiveZeroProgressTimeouts =
+                (isGoogleVideo && error is TimeoutException) ? consecutiveZeroProgressTimeouts + 1 : 0;
           }
-          if (retries > effectiveMaxRetries) {
+          if (retries > effectiveMaxRetries || (isGoogleVideo && consecutiveZeroProgressTimeouts >= 2)) {
             updateChunk((c) => c.copyWith(status: ChunkStatus.failed, errorMsg: error.toString()));
             final failed = readChunk();
             throw ChunkWorkerException(

@@ -36,8 +36,9 @@ class MediaExtractorService {
   bool _autoUpdatedThisSession = false;
   Future<bool>? _inFlightAutoUpdate;
 
-  static const List<String> _ytFallbackStrategies = <String>[
+  static const List<String?> _ytFallbackStrategies = <String?>[
     '',
+    null,
     'youtube:player_client=ios',
   ];
 
@@ -179,7 +180,7 @@ class MediaExtractorService {
     required int timeoutSeconds,
   }) async {
     final isYouTube = UrlDetector.isYouTubeUrl(cleanUrl);
-    final strategies = isYouTube ? <String?>[null, ..._ytFallbackStrategies] : const <String?>[null];
+    final strategies = isYouTube ? _ytFallbackStrategies : const <String?>[null];
 
     MediaExtractionException? lastError;
     YouTubeStreamInfo? bestResult;

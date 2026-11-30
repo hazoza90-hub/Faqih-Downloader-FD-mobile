@@ -72,62 +72,49 @@ class YouTubeStreamRefresher {
     if (!isSingleYouTubeVideo(request.url)) return null;
     final pid = '${request.id}_refresh';
     final rawCookie = request.cookiesFile?.trim() ?? '';
-    setActiveProcessId(pid);
+    final cookieAttempts = rawCookie.isEmpty ? const <String?>[null] : <String?>[null, rawCookie];
     try {
-      final rawOut = await _youtubeDl.extractInfo(
-        url: request.url,
-        processId: pid,
-        cookiesFile: rawCookie.isEmpty ? null : rawCookie,
-        extractorArgs: '',
-        timeoutSeconds: 18,
-      );
-      if (isCancelled()) {
-        throw const MediaExtractionException(
-          kind: MediaErrorKind.cancelled,
-          message: 'Download cancelled',
-        );
-      }
-      final startIdx = rawOut.indexOf('{');
-      final endIdx = rawOut.lastIndexOf('}');
-      if (startIdx < 0 || endIdx <= startIdx) return null;
-      final decoded = jsonDecode(rawOut.substring(startIdx, endIdx + 1));
-      if (decoded is! Map) return null;
-      final info = _ranker.parse(Map<String, dynamic>.from(decoded));
-
-      final targetHeight = (originalFmt?.height ?? 0) > 0
-          ? originalFmt!.height
-          : request.preferredVideoHeight;
-      final altFmt = request.audioOnly
-          ? null
-          : MediaStreamHelpers.pickInnerTubeFormat(
-              info,
-              targetHeight,
-              preferredFormatId: originalFmt?.formatId,
-              preferredVcodec: originalFmt?.vcodec,
-              strictHeight: targetHeight >= 480,
-            );
-      final wantsAudio = request.audioOnly ||
-          (altFmt?.needsAudioMerge ?? false) ||
-          (originalAudio != null && !originalAudio.isOriginal);
-      final altAudio = MediaStreamHelpers.matchAudioTrack(
-        info,
-        preferredAudio: originalAudio,
-        pickedVideo: altFmt,
-        wantsAudio: wantsAudio,
-      );
-      if (!MediaStreamHelpers.canTryTurbo(request, altFmt, altAudio)) {
-        return null;
-      }
-      return RefreshedYouTubeStreams(videoFormat: altFmt, audioTrack: altAudio);
-    } on MediaExtractionException catch (e) {
-      if (e.kind == MediaErrorKind.cancelled || isCancelled()) rethrow;
-      return null;
-    } catch (_) {
-      if (isCancelled()) {
-        throw const MediaExtractionException(
-          kind: MediaErrorKind.cancelled,
-          message: 'Download cancelled',
-        );
+      for (final attemptCookie in cookieAttempts) {
+        if (isCancelled()) {
+          throw const MediaExtractionException(kind: MediaErrorKind.cancelled, message: 'Download cancelled');
+        }
+        setActiveProcessId(pid);
+        try {
+          final rawOut = await _youtubeDl.extractInfo(
+            url: request.url, processId: pid, cookiesFile: attemptCookie, extractorArgs: '', timeoutSeconds: 18,
+          );
+          if (isCancelled()) {
+            throw const MediaExtractionException(kind: MediaErrorKind.cancelled, message: 'Download cancelled');
+          }
+          final startIdx = rawOut.indexOf('{');
+          final endIdx = rawOut.lastIndexOf('}');
+          if (startIdx < 0 || endIdx <= startIdx) continue;
+          final decoded = jsonDecode(rawOut.substring(startIdx, endIdx + 1));
+          if (decoded is! Map) continue;
+          final info = _ranker.parse(Map<String, dynamic>.from(decoded));
+          final targetHeight = (originalFmt?.height ?? 0) > 0 ? originalFmt!.height : request.preferredVideoHeight;
+          final altFmt = request.audioOnly
+              ? null
+              : MediaStreamHelpers.pickInnerTubeFormat(
+                  info, targetHeight,
+                  preferredFormatId: originalFmt?.formatId, preferredVcodec: originalFmt?.vcodec,
+                  strictHeight: targetHeight >= 480,
+                );
+          final wantsAudio = request.audioOnly ||
+              (altFmt?.needsAudioMerge ?? false) ||
+              (originalAudio != null && !originalAudio.isOriginal);
+          final altAudio = MediaStreamHelpers.matchAudioTrack(
+            info, preferredAudio: originalAudio, pickedVideo: altFmt, wantsAudio: wantsAudio,
+          );
+          if (!MediaStreamHelpers.canTryTurbo(request, altFmt, altAudio)) continue;
+          return RefreshedYouTubeStreams(videoFormat: altFmt, audioTrack: altAudio);
+        } on MediaExtractionException catch (e) {
+          if (e.kind == MediaErrorKind.cancelled || isCancelled()) rethrow;
+        } catch (_) {
+          if (isCancelled()) {
+            throw const MediaExtractionException(kind: MediaErrorKind.cancelled, message: 'Download cancelled');
+          }
+        }
       }
       return null;
     } finally {

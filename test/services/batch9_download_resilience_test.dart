@@ -625,8 +625,8 @@ void main() {
       expect(ok.title, 'Recovered After Update');
       expect(updateCalls, 1);
       expect(seenExtractorArgs.take(3).toList(), <Object?>[
-        null,
         '',
+        null,
         'youtube:player_client=ios',
       ]);
 

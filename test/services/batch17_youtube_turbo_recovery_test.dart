@@ -5,15 +5,19 @@ import 'dart:io';
 import 'package:faqih_downloader_mobile/core/models/download_chunk.dart';
 import 'package:faqih_downloader_mobile/core/models/download_status.dart';
 import 'package:faqih_downloader_mobile/core/models/video_format_option.dart';
+import 'package:faqih_downloader_mobile/engine/chunk_worker.dart';
 import 'package:faqih_downloader_mobile/engine/engine_callbacks.dart';
 import 'package:faqih_downloader_mobile/engine/isolate_download_runner.dart';
+import 'package:faqih_downloader_mobile/engine/token_bucket_rate_limiter.dart';
 import 'package:faqih_downloader_mobile/platform/channel_names.dart';
 import 'package:faqih_downloader_mobile/platform/media_store_channel.dart';
 import 'package:faqih_downloader_mobile/platform/youtube_dl_channel.dart';
 import 'package:faqih_downloader_mobile/services/coordinator/download_job_models.dart';
 import 'package:faqih_downloader_mobile/services/coordinator/media_stream_acquirer.dart';
 import 'package:faqih_downloader_mobile/services/coordinator/stream_download_coordinator.dart';
+import 'package:faqih_downloader_mobile/services/coordinator/youtube_stream_refresher.dart';
 import 'package:faqih_downloader_mobile/services/coordinator/ytdlp_stream_downloader.dart';
+import 'package:faqih_downloader_mobile/services/media/format_ranker_helpers.dart';
 import 'package:faqih_downloader_mobile/services/media/youtube_innertube_extractor.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -451,6 +455,234 @@ void main() {
         had9MbIdx + 1,
       );
       expect(resetAfterIdx, greaterThan(had9MbIdx));
+    });
+
+    test('6) mergeHeaderMaps deduplicates case-insensitively and refreshed Turbo drops stale ANDROID_VR UA', () async {
+      final merged = mergeHeaderMaps(
+        const <String, String>{'User-Agent': 'OldVR/1.0', 'Accept': '*/*'},
+        const <String, String>{'user-agent': 'FreshUA/2.0'},
+      );
+      expect(merged.containsKey('User-Agent'), isFalse);
+      expect(merged['user-agent'], 'FreshUA/2.0');
+      expect(merged['Accept'], '*/*');
+
+      final jobDir = p.join(tempDir.path, 'fresh_hdrs');
+      await Directory(jobDir).create(recursive: true);
+
+      messenger.setMockMethodCallHandler(ytdlMethod, (call) async {
+        if (call.method == 'extractInfo') {
+          return jsonEncode(<String, dynamic>{
+            'id': 'dQw4w9WgXcQ',
+            'title': 'Fresh Headers',
+            'formats': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'format_id': '22',
+                'url': 'https://rr2.googlevideo.com/videoplayback?n=fresh',
+                'ext': 'mp4',
+                'vcodec': 'avc1.64001F',
+                'acodec': 'mp4a.40.2',
+                'height': 720,
+                'http_headers': <String, String>{'User-Agent': 'QuickJS-UA/1.0'},
+              },
+            ],
+          });
+        }
+        return null;
+      });
+
+      final seenAttemptHeaders = <Map<String, String>>[];
+      final acquirer = MediaStreamAcquirer(
+        youtubeDl: YoutubeDlChannel(methodChannel: ytdlMethod, eventChannel: ytdlEvents),
+        runnerFactory: ({
+          required url,
+          required destinationPath,
+          headers = const <String, String>{},
+          maxConnections = 8,
+          speedLimitBytesPerSec = 0.0,
+          callbacks,
+        }) =>
+            _RecoveryTestRunner(
+              url: url,
+              destinationPath: destinationPath,
+              headers: headers,
+              maxConnections: maxConnections,
+              speedLimitBytesPerSec: speedLimitBytesPerSec,
+              callbacks: callbacks,
+              onRun: (r) async {
+                seenAttemptHeaders.add(r.headers);
+                if (seenAttemptHeaders.length == 1) {
+                  r.callbacks?.onError?.call(StateError('HTTP 403'), linkExpired: true, httpStatus: 403);
+                  return;
+                }
+                await File(r.destinationPath).writeAsBytes(const <int>[1, 2, 3], flush: true);
+                r.callbacks?.onComplete?.call(r.destinationPath, 3, 0.02);
+              },
+            ),
+      );
+
+      await acquirer.acquireMedia(
+        request: const DownloadJobRequest(
+          id: 'fresh_hdrs_1',
+          url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+          title: 'Header Isolation',
+          headers: <String, String>{
+            'User-Agent': YouTubeInnerTubeExtractor.androidVrUserAgent,
+            'X-Custom-VR': 'old',
+          },
+          selectedVideoFormat: VideoFormatOption(
+            formatId: '22',
+            resolutionLabel: '720p',
+            height: 720,
+            isProgressive: true,
+            videoUrl: 'https://rr1.googlevideo.com/videoplayback?n=stale',
+          ),
+        ),
+        jobDir: jobDir,
+        speedLimitBytesPerSec: 0,
+        isCancelled: () => false,
+        isPaused: () => false,
+        setActiveRunner: (_) {},
+        setActiveProcessId: (_) {},
+        setActivePhase: (_) {},
+        onTurboProgress: (_, _) {},
+        onYtDlpProgress: (_, _, _, _, _, _) {},
+      );
+
+      expect(seenAttemptHeaders.length, 2);
+      expect(seenAttemptHeaders[0]['User-Agent'], contains('youtube.vr.oculus'));
+      expect(seenAttemptHeaders[1]['User-Agent'], 'QuickJS-UA/1.0');
+      expect(seenAttemptHeaders[1].containsKey('X-Custom-VR'), isFalse);
+    });
+
+    test('7) YouTubeStreamRefresher tries cookiesFile: null first and uses cookies only after failure', () async {
+      final seenCookies = <String?>[];
+      final seenArgs = <String?>[];
+      var failFirst = false;
+
+      messenger.setMockMethodCallHandler(ytdlMethod, (call) async {
+        if (call.method == 'extractInfo') {
+          final args = Map<Object?, Object?>.from(call.arguments as Map);
+          seenCookies.add(args['cookiesFile']?.toString());
+          seenArgs.add(args['extractorArgs']?.toString());
+          if (failFirst && seenCookies.length == 1) {
+            return '';
+          }
+          return jsonEncode(<String, dynamic>{
+            'id': 'dQw4w9WgXcQ',
+            'title': 'Cookie Policy',
+            'formats': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'format_id': '22',
+                'url': 'https://rr2.googlevideo.com/videoplayback?n=ok',
+                'ext': 'mp4',
+                'vcodec': 'avc1.64001F',
+                'acodec': 'mp4a.40.2',
+                'height': 720,
+              },
+            ],
+          });
+        }
+        return null;
+      });
+
+      final refresher = YouTubeStreamRefresher(
+        youtubeDl: YoutubeDlChannel(methodChannel: ytdlMethod, eventChannel: ytdlEvents),
+      );
+      const reqWithCookies = DownloadJobRequest(
+        id: 'ck_pol',
+        url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        title: 'Cookie Test',
+        cookiesFile: '/tmp/yt_cookies.txt',
+      );
+      const origFmt = VideoFormatOption(formatId: '22', resolutionLabel: '720p', height: 720, isProgressive: true);
+
+      final pass1 = await refresher.refreshViaYtDlp(
+        request: reqWithCookies,
+        originalFmt: origFmt,
+        originalAudio: null,
+        isCancelled: () => false,
+        setActiveProcessId: (_) {},
+      );
+      expect(pass1, isNotNull);
+      expect(seenCookies, <String?>[null]);
+      expect(seenArgs, <String?>['']);
+
+      seenCookies.clear();
+      seenArgs.clear();
+      failFirst = true;
+      final pass2 = await refresher.refreshViaYtDlp(
+        request: reqWithCookies,
+        originalFmt: origFmt,
+        originalAudio: null,
+        isCancelled: () => false,
+        setActiveProcessId: (_) {},
+      );
+      expect(pass2, isNotNull);
+      expect(seenCookies, <String?>[null, '/tmp/yt_cookies.txt']);
+      expect(seenArgs, <String?>['', '']);
+    });
+
+    test('8) ChunkWorker fails fast after 2 consecutive zero-progress timeouts on googlevideo.com', () async {
+      await runWithRealHttp(() async {
+        final openSockets = <Socket>[];
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() async {
+          for (final s in openSockets) {
+            try {
+              s.destroy();
+            } catch (_) {}
+          }
+          await server.close(force: true);
+        });
+
+        var reqCount = 0;
+        server.listen((req) async {
+          reqCount++;
+          final sock = await req.response.detachSocket(writeHeaders: false);
+          openSockets.add(sock);
+          sock.add(utf8.encode(
+            'HTTP/1.1 206 Partial Content\r\n'
+            'Content-Type: application/octet-stream\r\n'
+            'Content-Range: bytes 0-1023/1024\r\n'
+            'Content-Length: 1024\r\n\r\n',
+          ));
+          await sock.flush();
+        });
+
+        final client = HttpClient()
+          ..connectionFactory = (uri, proxyHost, proxyPort) =>
+              Socket.startConnect(InternetAddress.loopbackIPv4, server.port);
+        addTearDown(() => client.close(force: true));
+
+        var chunk = DownloadChunk(
+          chunkId: 0,
+          startByte: 0,
+          endByte: 1023,
+          partFilepath: p.join(tempDir.path, 'gv_hang.part_0'),
+        );
+
+        await expectLater(
+          ChunkWorker().run(
+            httpClient: client,
+            url: 'http://rr1.googlevideo.com/videoplayback?id=hang',
+            headers: const <String, String>{},
+            supportsRanges: true,
+            readChunk: () => chunk,
+            updateChunk: (fn) => chunk = fn(chunk),
+            rateLimiter: TokenBucketRateLimiter(bytesPerSec: 0),
+            onBytesWritten: (_) {},
+            isPaused: () => false,
+            isCancelled: () => false,
+            registerAborter: (_) {},
+            unregisterAborter: (_) {},
+            stallTimeout: const Duration(milliseconds: 200),
+            maxRetries: 4,
+          ),
+          throwsA(isA<ChunkWorkerException>()),
+        );
+
+        expect(reqCount, 2);
+      });
     });
   });
 }

@@ -133,8 +133,16 @@ Map<String, String> toHeaderMap(Object? raw) {
 Map<String, String> mergeHeaderMaps(
   Map<String, String> base,
   Map<String, String> over,
-) =>
-    <String, String>{...base, ...over};
+) {
+  if (base.isEmpty) return Map<String, String>.from(over);
+  if (over.isEmpty) return Map<String, String>.from(base);
+  final overLower = <String>{for (final k in over.keys) k.toLowerCase()};
+  return <String, String>{
+    for (final e in base.entries)
+      if (!overLower.contains(e.key.toLowerCase())) e.key: e.value,
+    ...over,
+  };
+}
 
 Map<String, String> mergeCookiesIntoHeaders(
   Map<String, String> headers,

@@ -194,6 +194,7 @@ class MediaStreamAcquirer {
                 setActiveRunner: setActiveRunner,
                 setActivePhase: setActivePhase,
                 onTurboProgress: onTurboProgress,
+                useFreshHeadersOnly: true,
               );
             } catch (err2) {
               if (isCancelled() ||
@@ -235,6 +236,7 @@ class MediaStreamAcquirer {
     required void Function(DownloadPhase phase) setActivePhase,
     required void Function(DownloadPhase phase, EngineProgressSnapshot snap)
         onTurboProgress,
+    bool useFreshHeadersOnly = false,
   }) async {
     if (request.audioOnly) {
       final audioUrl = (audio?.url.isNotEmpty ?? false)
@@ -242,13 +244,16 @@ class MediaStreamAcquirer {
           : (fmt?.audioUrl ?? fmt!.videoUrl);
       final ext = (audio?.ext ?? fmt?.audioExt ?? 'm4a').trim();
       final audioPath = p.join(jobDir, 'raw_audio.${ext.isEmpty ? 'm4a' : ext}');
+      final rawAudioHeaders = useFreshHeadersOnly
+          ? <String, String>{...?fmt?.audioHeaders, ...?audio?.httpHeaders}
+          : <String, String>{...request.headers, ...?audio?.httpHeaders};
       setActivePhase(DownloadPhase.downloadingAudio);
       await runTurboTransfer(
         url: audioUrl,
         destinationPath: audioPath,
         headers: MediaStreamHelpers.mergeStreamHeaders(
           audioUrl,
-          {...request.headers, ...?audio?.httpHeaders},
+          rawAudioHeaders,
           request.cookiesFile,
         ),
         maxConnections: request.maxConnections,
@@ -273,13 +278,16 @@ class MediaStreamAcquirer {
 
     final vExt = fmt.ext.trim().isEmpty ? 'mp4' : fmt.ext.trim();
     final vPath = p.join(jobDir, 'raw_video.$vExt');
+    final rawVideoHeaders = useFreshHeadersOnly
+        ? fmt.videoHeaders
+        : <String, String>{...request.headers, ...fmt.videoHeaders};
     setActivePhase(DownloadPhase.downloadingVideo);
     await runTurboTransfer(
       url: fmt.videoUrl,
       destinationPath: vPath,
       headers: MediaStreamHelpers.mergeStreamHeaders(
         fmt.videoUrl,
-        {...request.headers, ...fmt.videoHeaders},
+        rawVideoHeaders,
         request.cookiesFile,
       ),
       maxConnections: request.maxConnections,
@@ -304,13 +312,16 @@ class MediaStreamAcquirer {
           vPath, fallbackBytes: lastVideoTotalBytes);
       final aExt = (audio?.ext ?? fmt.audioExt).trim();
       aPath = p.join(jobDir, 'raw_audio.${aExt.isEmpty ? 'm4a' : aExt}');
+      final rawSepAudioHeaders = useFreshHeadersOnly
+          ? <String, String>{...fmt.audioHeaders, ...?audio?.httpHeaders}
+          : <String, String>{...request.headers, ...fmt.audioHeaders, ...?audio?.httpHeaders};
       setActivePhase(DownloadPhase.downloadingAudio);
       await runTurboTransfer(
         url: aUrl,
         destinationPath: aPath,
         headers: MediaStreamHelpers.mergeStreamHeaders(
           aUrl,
-          {...request.headers, ...fmt.audioHeaders, ...?audio?.httpHeaders},
+          rawSepAudioHeaders,
           request.cookiesFile,
         ),
         maxConnections: request.maxConnections,

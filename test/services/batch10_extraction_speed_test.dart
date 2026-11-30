@@ -276,8 +276,8 @@ void main() {
       expect(seenCalls.length, 4);
       expect(seenCalls.every((c) => c.timeout == 15), isTrue);
       expect(seenCalls.take(3).map((c) => c.strategy).toList(), <String?>[
-        null,
         '',
+        null,
         'youtube:player_client=ios',
       ]);
       expect(seenCalls.take(3).every((c) => c.cookies == null), isTrue);
