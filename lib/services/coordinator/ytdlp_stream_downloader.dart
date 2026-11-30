@@ -170,8 +170,8 @@ class YtDlpStreamDownloader {
     final rawCookie = request.cookiesFile?.trim() ?? '';
     final attempts = isYt
         ? <({String? strategy, String? cookie})>[
-            (strategy: 'youtube:player_client=android_vr,ios', cookie: null),
             (strategy: '', cookie: null),
+            (strategy: 'youtube:player_client=android_vr,ios', cookie: null),
             if (rawCookie.isNotEmpty)
               (strategy: 'youtube:player_client=mweb,web', cookie: rawCookie),
           ]

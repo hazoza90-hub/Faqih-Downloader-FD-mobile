@@ -119,42 +119,25 @@ class StreamDownloadCoordinator {
 
       final finalSize = exported.sizeBytes > 0 ? exported.sizeBytes : _state.totalBytes;
       final completed = _state.copyWith(
-        phase: DownloadPhase.completed,
-        status: DownloadStatus.completed,
-        progress: 1.0,
-        downloadedBytes: finalSize,
-        totalBytes: finalSize,
-        speedBytesPerSec: 0.0,
-        etaSeconds: 0.0,
-        exportedUri: exported.uri,
-        exportedDisplayPath: exported.displayPath,
-        category: plan.category,
-        chunks: const <DownloadChunk>[],
-        chunkTotalBytes: 0,
-        clearErrorMessage: true,
+        phase: DownloadPhase.completed, status: DownloadStatus.completed,
+        progress: 1.0, downloadedBytes: finalSize, totalBytes: finalSize,
+        speedBytesPerSec: 0.0, etaSeconds: 0.0,
+        exportedUri: exported.uri, exportedDisplayPath: exported.displayPath,
+        category: plan.category, chunks: const <DownloadChunk>[],
+        chunkTotalBytes: 0, clearErrorMessage: true,
       );
       _emitState(completed);
       await _saveHistory(
-        DownloadStatus.completed,
-        stateOverride: completed,
-        filename: plan.displayName,
-        filePath: exported.displayPath,
-        contentUri: exported.uri,
-        category: plan.category,
-        totalSize: finalSize,
-        downloadedBytes: finalSize,
-        completedAt: _clock(),
+        DownloadStatus.completed, stateOverride: completed, filename: plan.displayName,
+        filePath: exported.displayPath, contentUri: exported.uri, category: plan.category,
+        totalSize: finalSize, downloadedBytes: finalSize, completedAt: _clock(),
       );
       return completed;
     } catch (err) {
-      if (_cancelRequested || CoordinatorHelpers.isCancelledError(err)) {
-        return await _finalizeCancelled();
-      }
+      if (_cancelRequested || CoordinatorHelpers.isCancelledError(err)) return await _finalizeCancelled();
       final failed = _state.copyWith(
-        phase: DownloadPhase.failed,
-        status: DownloadStatus.failed,
-        speedBytesPerSec: 0.0,
-        errorMessage: err.toString(),
+        phase: DownloadPhase.failed, status: DownloadStatus.failed,
+        speedBytesPerSec: 0.0, errorMessage: err.toString(),
       );
       _emitState(failed);
       await _saveHistory(DownloadStatus.failed, stateOverride: failed);
@@ -278,13 +261,17 @@ class StreamDownloadCoordinator {
       setActiveRunner: (r) => _activeRunner = r,
       setActiveProcessId: (pid) => _activeProcessId = pid,
       setActivePhase: (phase) => _activeDownloadPhase = phase,
+      onResetProgress: _resetStaleProgress,
       onTurboProgress: _handleTurboProgress,
       onYtDlpProgress: (phase, ratio, eta, downloaded, total, speed) {
+        final nextDownloaded = downloaded > 0
+            ? downloaded
+            : (_state.phase == DownloadPhase.probing || ratio == 0.0 ? 0 : _state.downloadedBytes);
         _emitState(_state.copyWith(
           phase: phase,
           progress: ratio,
           etaSeconds: eta,
-          downloadedBytes: downloaded > 0 ? downloaded : _state.downloadedBytes,
+          downloadedBytes: nextDownloaded,
           totalBytes: total > 0 ? total : _state.totalBytes,
           speedBytesPerSec: speed,
           chunks: const <DownloadChunk>[],
@@ -331,6 +318,14 @@ class StreamDownloadCoordinator {
       ext: result.ext,
       category: CoordinatorHelpers.resolveCategory(request, displayName),
     );
+  }
+
+  void _resetStaleProgress() {
+    _activeDownloadPhase = DownloadPhase.probing;
+    _emitState(_state.copyWith(
+      phase: DownloadPhase.probing, progress: 0.0, downloadedBytes: 0,
+      speedBytesPerSec: 0.0, etaSeconds: -1.0, chunks: const <DownloadChunk>[], chunkTotalBytes: 0,
+    ));
   }
 
   void _handleTurboProgress(DownloadPhase phase, EngineProgressSnapshot snap) {

@@ -566,7 +566,7 @@ void main() {
         onProgress: (_, _, _, _, total, _) => recordedTotals.add(total),
       );
 
-      expect(seenStrategies, <Object?>['youtube:player_client=android_vr,ios']);
+      expect(seenStrategies, <Object?>['']);
       expect(recordedTotals, <int>[
         40 * 1024 * 1024, // initial
         40 * 1024 * 1024, // 1.2% ~95MiB ignored!

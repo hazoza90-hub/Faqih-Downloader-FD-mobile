@@ -206,6 +206,7 @@ class ChunkWorker {
     HttpClientRequest? activeReq;
     StreamSubscription<List<int>>? activeSub;
     Timer? stallTimer;
+    var receivedAnyData = false;
     final done = Completer<void>();
 
     void abort([Object? error]) {
@@ -227,9 +228,14 @@ class ChunkWorker {
     void resetStallTimer() {
       stallTimer?.cancel();
       if (done.isCompleted || isPaused() || isCancelled()) return;
-      stallTimer = Timer(stallTimeout, () {
+      final effectiveTimeout = (isGoogleVideo &&
+              !receivedAnyData &&
+              stallTimeout > const Duration(seconds: 12))
+          ? const Duration(seconds: 12)
+          : stallTimeout;
+      stallTimer = Timer(effectiveTimeout, () {
         if (done.isCompleted || isPaused() || isCancelled()) return;
-        abort(TimeoutException('Chunk stream stalled', stallTimeout));
+        abort(TimeoutException('Chunk stream stalled', effectiveTimeout));
       });
     }
 
@@ -256,6 +262,7 @@ class ChunkWorker {
       resetStallTimer();
       activeSub = resp.listen(
         (data) async {
+          if (data.isNotEmpty) receivedAnyData = true;
           stallTimer?.cancel();
           activeSub?.pause();
           try {

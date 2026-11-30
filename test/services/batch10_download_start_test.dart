@@ -325,8 +325,8 @@ void main() {
       expect(out, endsWith('ytdlp_final.mp4'));
       expect(seen.length, 3);
       expect(seen.map((e) => e.extArgs).toList(), <Object?>[
-        'youtube:player_client=android_vr,ios',
         '',
+        'youtube:player_client=android_vr,ios',
         'youtube:player_client=mweb,web',
       ]);
       expect(seen.map((e) => e.cookie).toList(), <Object?>[null, null, '/tmp/cookies.txt']);

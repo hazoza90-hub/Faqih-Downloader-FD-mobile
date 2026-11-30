@@ -120,7 +120,7 @@ void main() {
 
         final vr = await extractor.extract('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
         expect(vr, isNotNull);
-        expect(calls.last, (id: '28', ver: '1.61.48'));
+        expect(calls.last, (id: '28', ver: '1.65.10'));
 
         final ios = await extractor.extract(
           'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
@@ -140,42 +140,50 @@ void main() {
       });
     });
 
-    test('2) MediaStreamAcquirer rotates to InnerTube profile 1 on Turbo 403/410 without falling back to yt-dlp', () async {
+    test('2) MediaStreamAcquirer refreshes via yt-dlp QuickJS on Turbo 403/410 and resumes Turbo without downloadMedia', () async {
       await runWithRealHttp(() async {
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         addTearDown(() => server.close(force: true));
         final seenClientIds = <String?>[];
-
         server.listen((req) async {
           seenClientIds.add(req.headers.value('x-youtube-client-name'));
-          req.response.headers.contentType = ContentType.json;
-          req.response.write(jsonEncode(<String, dynamic>{
-            'playabilityStatus': <String, dynamic>{'status': 'OK'},
-            'videoDetails': <String, dynamic>{'videoId': 'dQw4w9WgXcQ', 'title': 'Rotated'},
-            'streamingData': <String, dynamic>{
-              'formats': <Map<String, dynamic>>[
-                <String, dynamic>{
-                  'itag': 18,
-                  'url': 'https://cdn.example.com/ios_360.mp4',
-                  'mimeType': 'video/mp4; codecs="avc1.42001E, mp4a.40.2"',
-                  'height': 360,
-                },
-                <String, dynamic>{
-                  'itag': 22,
-                  'url': 'https://cdn.example.com/ios_720.mp4',
-                  'mimeType': 'video/mp4; codecs="avc1.64001F, mp4a.40.2"',
-                  'height': 720,
-                },
-              ],
-            },
-          }));
+          req.response.statusCode = HttpStatus.forbidden;
           await req.response.close();
         });
 
-        var ytdlCalls = 0;
+        var downloadCalls = 0;
+        var extractCalls = 0;
         messenger.setMockMethodCallHandler(ytdlMethod, (call) async {
-          ytdlCalls++;
-          return <String, Object?>{'exitCode': 0};
+          if (call.method == 'extractInfo') {
+            extractCalls++;
+            return jsonEncode(<String, dynamic>{
+              'id': 'dQw4w9WgXcQ',
+              'title': 'Refreshed',
+              'formats': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'format_id': '18',
+                  'url': 'https://cdn.example.com/qjs_360.mp4',
+                  'ext': 'mp4',
+                  'vcodec': 'avc1.42001E',
+                  'acodec': 'mp4a.40.2',
+                  'height': 360,
+                },
+                <String, dynamic>{
+                  'format_id': '22',
+                  'url': 'https://cdn.example.com/qjs_720.mp4',
+                  'ext': 'mp4',
+                  'vcodec': 'avc1.64001F',
+                  'acodec': 'mp4a.40.2',
+                  'height': 720,
+                },
+              ],
+            });
+          }
+          if (call.method == 'downloadMedia') {
+            downloadCalls++;
+            return <String, Object?>{'exitCode': 0};
+          }
+          return null;
         });
 
         final acquirer = MediaStreamAcquirer(
@@ -228,11 +236,12 @@ void main() {
           onYtDlpProgress: (_, _, _, _, _, _) {},
         );
 
-        expect(ytdlCalls, 0);
-        expect(seenClientIds, <String?>['5']);
+        expect(downloadCalls, 0);
+        expect(extractCalls, 1);
+        expect(seenClientIds, isEmpty);
         expect(_RotateTurboRunner.urls, <String>[
           'https://stale.example.com/vr_720.mp4',
-          'https://cdn.example.com/ios_720.mp4',
+          'https://cdn.example.com/qjs_720.mp4',
         ]);
         expect(File(res.videoPath).existsSync(), isTrue);
       });

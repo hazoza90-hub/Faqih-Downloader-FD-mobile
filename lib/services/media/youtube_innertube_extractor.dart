@@ -37,7 +37,7 @@ class YouTubeInnerTubeExtractor {
       Uri.parse('https://www.youtube.com/youtubei/v1/player?prettyPrint=false');
 
   static const String androidVrUserAgent =
-      'com.google.android.apps.youtube.vr.oculus/1.61.48 '
+      'com.google.android.apps.youtube.vr.oculus/1.65.10 '
       '(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip';
 
   static const String iosUserAgent =
@@ -46,11 +46,11 @@ class YouTubeInnerTubeExtractor {
   static const List<_InnerTubeProfile> _profiles = <_InnerTubeProfile>[
     _InnerTubeProfile(
       clientId: '28',
-      clientVersion: '1.61.48',
+      clientVersion: '1.65.10',
       userAgent: androidVrUserAgent,
       clientBody: <String, Object?>{
         'clientName': 'ANDROID_VR',
-        'clientVersion': '1.61.48',
+        'clientVersion': '1.65.10',
         'deviceMake': 'Oculus',
         'deviceModel': 'Quest 3',
         'osName': 'Android',

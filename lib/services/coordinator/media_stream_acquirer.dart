@@ -5,7 +5,6 @@ import 'package:path/path.dart' as p;
 import '../../core/models/audio_track.dart';
 import '../../core/models/download_status.dart';
 import '../../core/models/video_format_option.dart';
-import '../../core/utils/url_detector.dart';
 import '../../engine/engine_callbacks.dart';
 import '../../engine/isolate_download_runner.dart';
 import '../../platform/youtube_dl_channel.dart';
@@ -13,6 +12,7 @@ import '../media/media_exceptions.dart';
 import '../media/youtube_innertube_extractor.dart';
 import 'download_job_models.dart';
 import 'media_stream_helpers.dart';
+import 'youtube_stream_refresher.dart';
 import 'ytdlp_stream_downloader.dart';
 
 typedef DownloadRunnerFactory = IsolateDownloadRunner Function({
@@ -43,13 +43,18 @@ class MediaStreamAcquirer {
     required YoutubeDlChannel youtubeDl,
     required DownloadRunnerFactory runnerFactory,
     YouTubeInnerTubeExtractor? innerTubeExtractor,
+    YouTubeStreamRefresher? refresher,
   })  : _ytDlpDownloader = YtDlpStreamDownloader(youtubeDl),
         _runnerFactory = runnerFactory,
-        _innerTube = innerTubeExtractor ?? YouTubeInnerTubeExtractor();
+        _refresher = refresher ??
+            YouTubeStreamRefresher(
+              youtubeDl: youtubeDl,
+              innerTubeExtractor: innerTubeExtractor,
+            );
 
   final YtDlpStreamDownloader _ytDlpDownloader;
   final DownloadRunnerFactory _runnerFactory;
-  final YouTubeInnerTubeExtractor _innerTube;
+  final YouTubeStreamRefresher _refresher;
 
   Future<void> runTurboTransfer({
     required String url,
@@ -118,6 +123,7 @@ class MediaStreamAcquirer {
     required void Function(IsolateDownloadRunner? runner) setActiveRunner,
     required void Function(String? pid) setActiveProcessId,
     required void Function(DownloadPhase phase) setActivePhase,
+    void Function()? onResetProgress,
     required void Function(DownloadPhase phase, EngineProgressSnapshot snap)
         onTurboProgress,
     required void Function(
@@ -132,23 +138,14 @@ class MediaStreamAcquirer {
     var fmt = request.selectedVideoFormat;
     var audio = request.selectedAudioTrack ?? fmt?.selectedAudioTrack;
 
-    if (fmt == null &&
-        !request.audioOnly &&
-        UrlDetector.extractYouTubeId(request.url) != null &&
-        !request.url.toLowerCase().contains('/playlist?')) {
-      final fast = await _innerTube.extract(request.url);
-      if (isCancelled()) {
-        throw const MediaExtractionException(
-          kind: MediaErrorKind.cancelled,
-          message: 'Download cancelled',
-        );
-      }
-      final picked = fast == null
-          ? null
-          : MediaStreamHelpers.pickInnerTubeFormat(fast, request.preferredVideoHeight);
-      if (picked != null) {
-        fmt = picked;
-        audio ??= picked.selectedAudioTrack ?? fast!.selectedAudioTrack;
+    if (fmt == null && !request.audioOnly) {
+      final initial = await _refresher.extractInitial(
+        request,
+        isCancelled: isCancelled,
+      );
+      if (initial != null) {
+        fmt = initial.videoFormat;
+        audio ??= initial.audioTrack;
       }
     }
 
@@ -167,29 +164,48 @@ class MediaStreamAcquirer {
           onTurboProgress: onTurboProgress,
         );
       } catch (err) {
-        if (isCancelled()) rethrow;
-        if (err is MediaExtractionException &&
-            err.kind == MediaErrorKind.cancelled) {
+        if (isCancelled() ||
+            (err is MediaExtractionException &&
+                err.kind == MediaErrorKind.cancelled)) {
           rethrow;
         }
         MediaStreamHelpers.cleanupTurboArtifacts(jobDir);
-        if (err is TurboExpiredException &&
-            UrlDetector.extractYouTubeId(request.url) != null &&
-            !request.url.toLowerCase().contains('/playlist?')) {
-          final rotated = await _retryTurboWithBackupProfile(
+        setActivePhase(DownloadPhase.probing);
+        onResetProgress?.call();
+
+        if (YouTubeStreamRefresher.isSingleYouTubeVideo(request.url)) {
+          final refreshed = await _refresher.refreshViaYtDlp(
             request: request,
-            jobDir: jobDir,
             originalFmt: fmt,
             originalAudio: audio,
-            speedLimitBytesPerSec: speedLimitBytesPerSec,
             isCancelled: isCancelled,
-            isPaused: isPaused,
-            setActiveRunner: setActiveRunner,
-            setActivePhase: setActivePhase,
-            onTurboProgress: onTurboProgress,
+            setActiveProcessId: setActiveProcessId,
           );
-          if (rotated != null) return rotated;
-          MediaStreamHelpers.cleanupTurboArtifacts(jobDir);
+          if (refreshed != null) {
+            try {
+              return await _downloadDirectStreams(
+                request: request,
+                jobDir: jobDir,
+                fmt: refreshed.videoFormat,
+                audio: refreshed.audioTrack,
+                speedLimitBytesPerSec: speedLimitBytesPerSec,
+                isCancelled: isCancelled,
+                isPaused: isPaused,
+                setActiveRunner: setActiveRunner,
+                setActivePhase: setActivePhase,
+                onTurboProgress: onTurboProgress,
+              );
+            } catch (err2) {
+              if (isCancelled() ||
+                  (err2 is MediaExtractionException &&
+                      err2.kind == MediaErrorKind.cancelled)) {
+                rethrow;
+              }
+              MediaStreamHelpers.cleanupTurboArtifacts(jobDir);
+              setActivePhase(DownloadPhase.probing);
+              onResetProgress?.call();
+            }
+          }
         }
       }
     }
@@ -205,71 +221,6 @@ class MediaStreamAcquirer {
       onProgress: onYtDlpProgress,
     );
     return AcquiredMediaFiles(videoPath: path);
-  }
-
-  Future<AcquiredMediaFiles?> _retryTurboWithBackupProfile({
-    required DownloadJobRequest request,
-    required String jobDir,
-    required VideoFormatOption? originalFmt,
-    required AudioTrack? originalAudio,
-    required double speedLimitBytesPerSec,
-    required bool Function() isCancelled,
-    required bool Function() isPaused,
-    required void Function(IsolateDownloadRunner? runner) setActiveRunner,
-    required void Function(DownloadPhase phase) setActivePhase,
-    required void Function(DownloadPhase phase, EngineProgressSnapshot snap)
-        onTurboProgress,
-  }) async {
-    final backupInfo = await _innerTube.extract(request.url, startProfileIndex: 1);
-    if (isCancelled()) {
-      throw const MediaExtractionException(
-        kind: MediaErrorKind.cancelled,
-        message: 'Download cancelled',
-      );
-    }
-    if (backupInfo == null) return null;
-    final targetHeight = (originalFmt?.height ?? 0) > 0
-        ? originalFmt!.height
-        : request.preferredVideoHeight;
-    final altFmt = request.audioOnly
-        ? null
-        : MediaStreamHelpers.pickInnerTubeFormat(
-            backupInfo, targetHeight,
-            preferredFormatId: originalFmt?.formatId,
-            preferredVcodec: originalFmt?.vcodec,
-            strictHeight: targetHeight >= 480,
-          );
-    final wantsAudio = request.audioOnly ||
-        (altFmt?.needsAudioMerge ?? false) ||
-        (originalAudio != null && !originalAudio.isOriginal);
-    final altAudio = MediaStreamHelpers.matchAudioTrack(
-      backupInfo,
-      preferredAudio: originalAudio,
-      pickedVideo: altFmt,
-      wantsAudio: wantsAudio,
-    );
-    if (!canTryTurbo(request, altFmt, altAudio)) return null;
-    try {
-      return await _downloadDirectStreams(
-        request: request,
-        jobDir: jobDir,
-        fmt: altFmt,
-        audio: altAudio,
-        speedLimitBytesPerSec: speedLimitBytesPerSec,
-        isCancelled: isCancelled,
-        isPaused: isPaused,
-        setActiveRunner: setActiveRunner,
-        setActivePhase: setActivePhase,
-        onTurboProgress: onTurboProgress,
-      );
-    } catch (err) {
-      if (isCancelled()) rethrow;
-      if (err is MediaExtractionException &&
-          err.kind == MediaErrorKind.cancelled) {
-        rethrow;
-      }
-      return null;
-    }
   }
 
   Future<AcquiredMediaFiles> _downloadDirectStreams({
