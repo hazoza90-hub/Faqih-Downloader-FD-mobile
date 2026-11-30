@@ -142,7 +142,10 @@ class ChunkWorker {
         } catch (error) {
           if (isPaused() || isCancelled()) break;
           gvState?.resetBaseUrl();
-          if (readChunk().currentByte > beforeByte) {
+          final latest = readChunk();
+          final madeKeptProgress =
+              supportsRanges && latest.endByte >= 0 && latest.currentByte > beforeByte;
+          if (madeKeptProgress) {
             retries = 0;
           } else {
             retries++;

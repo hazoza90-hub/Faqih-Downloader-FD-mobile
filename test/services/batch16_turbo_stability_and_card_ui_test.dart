@@ -183,6 +183,60 @@ void main() {
       });
     });
 
+    test('2b) ChunkWorker does not loop infinitely on non-range streams with partial socket cuts', () async {
+      await runWithRealHttp(() async {
+        final payload64 = List<int>.generate(64, (i) => i & 0xff);
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        var reqCount = 0;
+
+        server.listen((req) async {
+          reqCount++;
+          final sock = await req.response.detachSocket(writeHeaders: false);
+          sock.add(utf8.encode(
+            'HTTP/1.1 200 OK\r\n'
+            'Content-Type: application/octet-stream\r\n'
+            'Content-Length: 512\r\n'
+            'Connection: close\r\n\r\n',
+          ));
+          sock.add(payload64);
+          await sock.flush();
+          sock.destroy();
+        });
+
+        final partPath = p.join(tempDir.path, 'nonrange_cut.part_0');
+        var chunk = DownloadChunk(
+          chunkId: 0,
+          startByte: 0,
+          endByte: -1,
+          partFilepath: partPath,
+        );
+        final client = _RealHttpOverrides().createHttpClient(null);
+        addTearDown(() => client.close(force: true));
+
+        await expectLater(
+          ChunkWorker().run(
+            httpClient: client,
+            url: 'http://127.0.0.1:${server.port}/nonrange.bin',
+            headers: const <String, String>{},
+            supportsRanges: false,
+            readChunk: () => chunk,
+            updateChunk: (fn) => chunk = fn(chunk),
+            rateLimiter: TokenBucketRateLimiter(bytesPerSec: 0),
+            onBytesWritten: (_) {},
+            isPaused: () => false,
+            isCancelled: () => false,
+            registerAborter: (_) {},
+            unregisterAborter: (_) {},
+            maxRetries: 2,
+          ),
+          throwsA(isA<ChunkWorkerException>()),
+        );
+
+        expect(reqCount, 3);
+      });
+    });
+
     test('3) TurboDownloadEngine never falls back to single-stream without Range on googlevideo.com', () async {
       await runWithRealHttp(() async {
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
