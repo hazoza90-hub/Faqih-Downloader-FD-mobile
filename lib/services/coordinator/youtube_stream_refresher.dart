@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../../core/models/audio_track.dart';
 import '../../core/models/video_format_option.dart';
+import '../../core/models/youtube_stream_info.dart';
 import '../../core/utils/url_detector.dart';
 import '../../platform/youtube_dl_channel.dart';
 import '../media/format_ranker.dart';
@@ -62,6 +63,52 @@ class YouTubeStreamRefresher {
     );
   }
 
+  Future<RefreshedYouTubeStreams?> refreshViaInnerTubeProfile({
+    required DownloadJobRequest request,
+    required VideoFormatOption? originalFmt,
+    required AudioTrack? originalAudio,
+    required int profileIndex,
+    required bool Function() isCancelled,
+  }) async {
+    if (!isSingleYouTubeVideo(request.url)) return null;
+    if (isCancelled()) {
+      throw const MediaExtractionException(kind: MediaErrorKind.cancelled, message: 'Download cancelled');
+    }
+    final info = await _innerTube.extract(
+      request.url,
+      startProfileIndex: profileIndex,
+      singleProfileOnly: true,
+    );
+    if (isCancelled()) {
+      throw const MediaExtractionException(kind: MediaErrorKind.cancelled, message: 'Download cancelled');
+    }
+    return info == null ? null : _selectStreams(info, request, originalFmt, originalAudio);
+  }
+
+  RefreshedYouTubeStreams? _selectStreams(
+    YouTubeStreamInfo info,
+    DownloadJobRequest request,
+    VideoFormatOption? originalFmt,
+    AudioTrack? originalAudio,
+  ) {
+    final targetHeight = (originalFmt?.height ?? 0) > 0 ? originalFmt!.height : request.preferredVideoHeight;
+    final altFmt = request.audioOnly
+        ? null
+        : MediaStreamHelpers.pickInnerTubeFormat(
+            info, targetHeight,
+            preferredFormatId: originalFmt?.formatId, preferredVcodec: originalFmt?.vcodec,
+            strictHeight: targetHeight >= 480,
+          );
+    final wantsAudio = request.audioOnly ||
+        (altFmt?.needsAudioMerge ?? false) ||
+        (originalAudio != null && !originalAudio.isOriginal);
+    final altAudio = MediaStreamHelpers.matchAudioTrack(
+      info, preferredAudio: originalAudio, pickedVideo: altFmt, wantsAudio: wantsAudio,
+    );
+    if (!MediaStreamHelpers.canTryTurbo(request, altFmt, altAudio)) return null;
+    return RefreshedYouTubeStreams(videoFormat: altFmt, audioTrack: altAudio);
+  }
+
   Future<RefreshedYouTubeStreams?> refreshViaYtDlp({
     required DownloadJobRequest request,
     required VideoFormatOption? originalFmt,
@@ -92,22 +139,8 @@ class YouTubeStreamRefresher {
           final decoded = jsonDecode(rawOut.substring(startIdx, endIdx + 1));
           if (decoded is! Map) continue;
           final info = _ranker.parse(Map<String, dynamic>.from(decoded));
-          final targetHeight = (originalFmt?.height ?? 0) > 0 ? originalFmt!.height : request.preferredVideoHeight;
-          final altFmt = request.audioOnly
-              ? null
-              : MediaStreamHelpers.pickInnerTubeFormat(
-                  info, targetHeight,
-                  preferredFormatId: originalFmt?.formatId, preferredVcodec: originalFmt?.vcodec,
-                  strictHeight: targetHeight >= 480,
-                );
-          final wantsAudio = request.audioOnly ||
-              (altFmt?.needsAudioMerge ?? false) ||
-              (originalAudio != null && !originalAudio.isOriginal);
-          final altAudio = MediaStreamHelpers.matchAudioTrack(
-            info, preferredAudio: originalAudio, pickedVideo: altFmt, wantsAudio: wantsAudio,
-          );
-          if (!MediaStreamHelpers.canTryTurbo(request, altFmt, altAudio)) continue;
-          return RefreshedYouTubeStreams(videoFormat: altFmt, audioTrack: altAudio);
+          final selected = _selectStreams(info, request, originalFmt, originalAudio);
+          if (selected != null) return selected;
         } on MediaExtractionException catch (e) {
           if (e.kind == MediaErrorKind.cancelled || isCancelled()) rethrow;
         } catch (_) {

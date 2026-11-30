@@ -76,23 +76,27 @@ void main() {
       HttpOverrides.runZoned(fn, createHttpClient: (ctx) => _RealHttpOverrides().createHttpClient(ctx));
 
   group('Batch 17 YouTube Turbo QuickJS recovery & progress reset', () {
-    test('1) YouTubeInnerTubeExtractor sends ANDROID_VR 1.65.10 in headers and request body', () async {
+    test('1) YouTubeInnerTubeExtractor uses ANDROID_VR 1.61.48 and supports 3 profiles with singleProfileOnly', () async {
       await runWithRealHttp(() async {
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         addTearDown(() => server.close(force: true));
 
-        String? ua;
-        String? headerVer;
-        Map<String, dynamic>? bodyMap;
+        final seen = <({String? id, String? ver, String? ua, String? clientName, String? clientVer})>[];
 
         server.listen((req) async {
-          ua = req.headers.value(HttpHeaders.userAgentHeader);
-          headerVer = req.headers.value('x-youtube-client-version');
-          bodyMap = jsonDecode(await utf8.decoder.bind(req).join()) as Map<String, dynamic>;
+          final bodyMap = jsonDecode(await utf8.decoder.bind(req).join()) as Map<String, dynamic>;
+          final clientCtx = (bodyMap['context'] as Map<String, dynamic>)['client'] as Map<String, dynamic>;
+          seen.add((
+            id: req.headers.value('x-youtube-client-name'),
+            ver: req.headers.value('x-youtube-client-version'),
+            ua: req.headers.value(HttpHeaders.userAgentHeader),
+            clientName: clientCtx['clientName']?.toString(),
+            clientVer: clientCtx['clientVersion']?.toString(),
+          ));
           req.response.headers.contentType = ContentType.json;
           req.response.write(jsonEncode(<String, dynamic>{
             'playabilityStatus': <String, dynamic>{'status': 'OK'},
-            'videoDetails': <String, dynamic>{'videoId': 'dQw4w9WgXcQ', 'title': 'VR 1.65'},
+            'videoDetails': <String, dynamic>{'videoId': 'dQw4w9WgXcQ', 'title': 'VR 1.61'},
             'streamingData': <String, dynamic>{
               'formats': <Map<String, dynamic>>[
                 <String, dynamic>{
@@ -107,16 +111,38 @@ void main() {
           await req.response.close();
         });
 
+        expect(YouTubeInnerTubeExtractor.profileCount, 3);
         final extractor = YouTubeInnerTubeExtractor(
           endpoint: Uri.parse('http://127.0.0.1:${server.port}/youtubei/v1/player'),
         );
         await extractor.extract('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+        await extractor.extract(
+          'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+          startProfileIndex: 1,
+          singleProfileOnly: true,
+        );
+        await extractor.extract(
+          'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+          startProfileIndex: 2,
+          singleProfileOnly: true,
+        );
 
-        expect(ua, contains('1.65.10'));
-        expect(headerVer, '1.65.10');
-        final clientCtx = (bodyMap?['context'] as Map<String, dynamic>)['client'] as Map<String, dynamic>;
-        expect(clientCtx['clientName'], 'ANDROID_VR');
-        expect(clientCtx['clientVersion'], '1.65.10');
+        expect(seen.length, 3);
+        expect(seen[0].id, '28');
+        expect(seen[0].ver, '1.61.48');
+        expect(seen[0].ua, contains('1.61.48'));
+        expect(seen[0].clientName, 'ANDROID_VR');
+        expect(seen[0].clientVer, '1.61.48');
+
+        expect(seen[1].id, '5');
+        expect(seen[1].ver, '20.10.4');
+        expect(seen[1].clientName, 'IOS');
+
+        expect(seen[2].id, '3');
+        expect(seen[2].ver, '20.10.38');
+        expect(seen[2].ua, contains('20.10.38'));
+        expect(seen[2].clientName, 'ANDROID');
+        expect(seen[2].clientVer, '20.10.38');
       });
     });
 
@@ -164,196 +190,216 @@ void main() {
       expect(attempts.map((a) => a.cookie).toList(), <Object?>[null, null, '/tmp/c.txt']);
     });
 
-    test('3) MediaStreamAcquirer recovers via yt-dlp QuickJS extractInfo and completes via Turbo', () async {
-      final jobDir = p.join(tempDir.path, 'qjs_recover');
-      await Directory(jobDir).create(recursive: true);
+    test('3) MediaStreamAcquirer recovers immediately via InnerTube IOS->ANDROID profiles without extractInfo', () async {
+      await runWithRealHttp(() async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        final seenClientIds = <String?>[];
+        server.listen((req) async {
+          final cid = req.headers.value('x-youtube-client-name');
+          seenClientIds.add(cid);
+          if (cid == '5') {
+            req.response.statusCode = HttpStatus.forbidden;
+            await req.response.close();
+            return;
+          }
+          req.response.headers.contentType = ContentType.json;
+          req.response.write(jsonEncode(<String, dynamic>{
+            'playabilityStatus': <String, dynamic>{'status': 'OK'},
+            'videoDetails': <String, dynamic>{'videoId': 'dQw4w9WgXcQ', 'title': 'Android Solved'},
+            'streamingData': <String, dynamic>{
+              'adaptiveFormats': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'itag': 136,
+                  'url': 'https://rr2.googlevideo.com/videoplayback?n=android_ok&itag=136',
+                  'mimeType': 'video/mp4; codecs="avc1.4d401f"',
+                  'height': 720,
+                },
+                <String, dynamic>{
+                  'itag': 140,
+                  'url': 'https://rr2.googlevideo.com/videoplayback?n=android_ok&itag=140',
+                  'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
+                },
+              ],
+            },
+          }));
+          await req.response.close();
+        });
 
-      String? extractArgs;
-      var downloadMediaCalls = 0;
-      messenger.setMockMethodCallHandler(ytdlMethod, (call) async {
-        if (call.method == 'extractInfo') {
-          final args = Map<Object?, Object?>.from(call.arguments as Map);
-          extractArgs = args['extractorArgs']?.toString();
-          return jsonEncode(<String, dynamic>{
-            'id': 'dQw4w9WgXcQ',
-            'title': 'QuickJS Solved',
-            'formats': <Map<String, dynamic>>[
-              <String, dynamic>{
-                'format_id': '136',
-                'url': 'https://rr2.googlevideo.com/videoplayback?n=solved&itag=136',
-                'ext': 'mp4',
-                'vcodec': 'avc1.4d401f',
-                'acodec': 'none',
-                'height': 720,
-              },
-              <String, dynamic>{
-                'format_id': '140',
-                'url': 'https://rr2.googlevideo.com/videoplayback?n=solved&itag=140',
-                'ext': 'm4a',
-                'vcodec': 'none',
-                'acodec': 'mp4a.40.2',
-              },
-            ],
-          });
-        }
-        if (call.method == 'downloadMedia') {
-          downloadMediaCalls++;
-        }
-        return null;
-      });
+        final jobDir = p.join(tempDir.path, 'innertube_recover');
+        await Directory(jobDir).create(recursive: true);
 
-      final runnerUrls = <String>[];
-      var resetCount = 0;
-      final acquirer = MediaStreamAcquirer(
-        youtubeDl: YoutubeDlChannel(methodChannel: ytdlMethod, eventChannel: ytdlEvents),
-        runnerFactory: ({
-          required url,
-          required destinationPath,
-          headers = const <String, String>{},
-          maxConnections = 8,
-          speedLimitBytesPerSec = 0.0,
-          callbacks,
-        }) =>
-            _RecoveryTestRunner(
-              url: url,
-              destinationPath: destinationPath,
-              headers: headers,
-              maxConnections: maxConnections,
-              speedLimitBytesPerSec: speedLimitBytesPerSec,
-              callbacks: callbacks,
-              onRun: (r) async {
-                runnerUrls.add(r.url);
-                if (r.url.contains('vr-unsolved')) {
-                  r.callbacks?.onError?.call(
-                    StateError('HTTP 403'),
-                    linkExpired: true,
-                    httpStatus: 403,
-                  );
-                  return;
-                }
-                await File(r.destinationPath).writeAsBytes(const <int>[9, 8, 7], flush: true);
-                r.callbacks?.onComplete?.call(r.destinationPath, 3, 0.05);
-              },
-            ),
-      );
+        var extractInfoCalls = 0;
+        var downloadMediaCalls = 0;
+        messenger.setMockMethodCallHandler(ytdlMethod, (call) async {
+          if (call.method == 'extractInfo') extractInfoCalls++;
+          if (call.method == 'downloadMedia') downloadMediaCalls++;
+          return null;
+        });
 
-      final res = await acquirer.acquireMedia(
-        request: const DownloadJobRequest(
-          id: 'qjs_1',
-          url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
-          title: 'QuickJS Recovery',
-          selectedVideoFormat: VideoFormatOption(
-            formatId: '136',
-            resolutionLabel: '720p',
-            height: 720,
-            ext: 'mp4',
-            vcodec: 'avc1.4d401f',
-            videoUrl: 'https://rr1.googlevideo.com/videoplayback?n=vr-unsolved',
-            audioUrl: 'https://rr1.googlevideo.com/videoplayback?n=vr-unsolved-aud',
+        final runnerUrls = <String>[];
+        var resetCount = 0;
+        final acquirer = MediaStreamAcquirer(
+          youtubeDl: YoutubeDlChannel(methodChannel: ytdlMethod, eventChannel: ytdlEvents),
+          innerTubeExtractor: YouTubeInnerTubeExtractor(
+            endpoint: Uri.parse('http://127.0.0.1:${server.port}/player'),
           ),
-        ),
-        jobDir: jobDir,
-        speedLimitBytesPerSec: 0,
-        isCancelled: () => false,
-        isPaused: () => false,
-        setActiveRunner: (_) {},
-        setActiveProcessId: (_) {},
-        setActivePhase: (_) {},
-        onResetProgress: () => resetCount++,
-        onTurboProgress: (_, _) {},
-        onYtDlpProgress: (_, _, _, _, _, _) {},
-      );
+          runnerFactory: ({
+            required url,
+            required destinationPath,
+            headers = const <String, String>{},
+            maxConnections = 8,
+            speedLimitBytesPerSec = 0.0,
+            callbacks,
+          }) =>
+              _RecoveryTestRunner(
+                url: url,
+                destinationPath: destinationPath,
+                headers: headers,
+                maxConnections: maxConnections,
+                speedLimitBytesPerSec: speedLimitBytesPerSec,
+                callbacks: callbacks,
+                onRun: (r) async {
+                  runnerUrls.add(r.url);
+                  if (r.url.contains('vr-unsolved')) {
+                    r.callbacks?.onError?.call(
+                      StateError('HTTP 403'),
+                      linkExpired: true,
+                      httpStatus: 403,
+                    );
+                    return;
+                  }
+                  await File(r.destinationPath).writeAsBytes(const <int>[9, 8, 7], flush: true);
+                  r.callbacks?.onComplete?.call(r.destinationPath, 3, 0.05);
+                },
+              ),
+        );
 
-      expect(extractArgs, '');
-      expect(resetCount, 1);
-      expect(downloadMediaCalls, 0);
-      expect(runnerUrls, <String>[
-        'https://rr1.googlevideo.com/videoplayback?n=vr-unsolved',
-        'https://rr2.googlevideo.com/videoplayback?n=solved&itag=136',
-        'https://rr2.googlevideo.com/videoplayback?n=solved&itag=140',
-      ]);
-      expect(File(res.videoPath).existsSync(), isTrue);
-      expect(res.audioPath, isNotNull);
+        final res = await acquirer.acquireMedia(
+          request: const DownloadJobRequest(
+            id: 'innertube_rec_1',
+            url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+            title: 'InnerTube Recovery',
+            selectedVideoFormat: VideoFormatOption(
+              formatId: '136',
+              resolutionLabel: '720p',
+              height: 720,
+              ext: 'mp4',
+              vcodec: 'avc1.4d401f',
+              videoUrl: 'https://rr1.googlevideo.com/videoplayback?n=vr-unsolved',
+              audioUrl: 'https://rr1.googlevideo.com/videoplayback?n=vr-unsolved-aud',
+            ),
+          ),
+          jobDir: jobDir,
+          speedLimitBytesPerSec: 0,
+          isCancelled: () => false,
+          isPaused: () => false,
+          setActiveRunner: (_) {},
+          setActiveProcessId: (_) {},
+          setActivePhase: (_) {},
+          onResetProgress: () => resetCount++,
+          onTurboProgress: (_, _) {},
+          onYtDlpProgress: (_, _, _, _, _, _) {},
+        );
+
+        expect(seenClientIds, <String?>['5', '3']);
+        expect(resetCount, 1);
+        expect(extractInfoCalls, 0);
+        expect(downloadMediaCalls, 0);
+        expect(runnerUrls, <String>[
+          'https://rr1.googlevideo.com/videoplayback?n=vr-unsolved',
+          'https://rr2.googlevideo.com/videoplayback?n=android_ok&itag=136',
+          'https://rr2.googlevideo.com/videoplayback?n=android_ok&itag=140',
+        ]);
+        expect(File(res.videoPath).existsSync(), isTrue);
+        expect(res.audioPath, isNotNull);
+      });
     });
 
-    test('4) MediaStreamAcquirer falls back to yt-dlp download when refreshed format is HLS', () async {
-      final jobDir = p.join(tempDir.path, 'hls_fallback');
-      await Directory(jobDir).create(recursive: true);
+    test('4) MediaStreamAcquirer goes straight to YtDlpStreamDownloader without extractInfo when all InnerTube profiles fail', () async {
+      await runWithRealHttp(() async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        final seenClientIds = <String?>[];
+        server.listen((req) async {
+          seenClientIds.add(req.headers.value('x-youtube-client-name'));
+          req.response.statusCode = HttpStatus.forbidden;
+          await req.response.close();
+        });
 
-      var downloadMediaCalls = 0;
-      messenger.setMockMethodCallHandler(ytdlMethod, (call) async {
-        if (call.method == 'extractInfo') {
-          return jsonEncode(<String, dynamic>{
-            'id': 'dQw4w9WgXcQ',
-            'title': 'HLS Only',
-            'formats': <Map<String, dynamic>>[
-              <String, dynamic>{
-                'format_id': '95',
-                'url': 'https://manifest.googlevideo.com/api/manifest/hls_variant/playlist.m3u8',
-                'ext': 'mp4',
-                'protocol': 'm3u8_native',
-                'height': 720,
-              },
-            ],
-          });
-        }
-        if (call.method == 'downloadMedia') {
-          downloadMediaCalls++;
-          await File(p.join(jobDir, 'ytdlp_hls.mp4')).writeAsBytes(const <int>[1, 2, 3]);
-          return <String, Object?>{'exitCode': 0, 'stdout': 'ok', 'stderr': ''};
-        }
-        return null;
-      });
+        final jobDir = p.join(tempDir.path, 'direct_ytdlp_fallback');
+        await Directory(jobDir).create(recursive: true);
 
-      final acquirer = MediaStreamAcquirer(
-        youtubeDl: YoutubeDlChannel(methodChannel: ytdlMethod, eventChannel: ytdlEvents),
-        runnerFactory: ({
-          required url,
-          required destinationPath,
-          headers = const <String, String>{},
-          maxConnections = 8,
-          speedLimitBytesPerSec = 0.0,
-          callbacks,
-        }) =>
-            _RecoveryTestRunner(
-              url: url,
-              destinationPath: destinationPath,
-              headers: headers,
-              maxConnections: maxConnections,
-              speedLimitBytesPerSec: speedLimitBytesPerSec,
-              callbacks: callbacks,
-              onRun: (r) async {
-                r.callbacks?.onError?.call(StateError('HTTP 403'), linkExpired: true, httpStatus: 403);
-              },
-            ),
-      );
+        var extractInfoCalls = 0;
+        var downloadMediaCalls = 0;
+        messenger.setMockMethodCallHandler(ytdlMethod, (call) async {
+          if (call.method == 'extractInfo') {
+            extractInfoCalls++;
+            return '';
+          }
+          if (call.method == 'downloadMedia') {
+            downloadMediaCalls++;
+            await File(p.join(jobDir, 'ytdlp_direct.mp4')).writeAsBytes(const <int>[1, 2, 3]);
+            return <String, Object?>{'exitCode': 0, 'stdout': 'ok', 'stderr': ''};
+          }
+          return null;
+        });
 
-      final res = await acquirer.acquireMedia(
-        request: const DownloadJobRequest(
-          id: 'hls_1',
-          url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
-          title: 'HLS Fallback',
-          selectedVideoFormat: VideoFormatOption(
-            formatId: '22',
-            resolutionLabel: '720p',
-            height: 720,
-            isProgressive: true,
-            videoUrl: 'https://rr1.googlevideo.com/videoplayback?n=bad',
+        final acquirer = MediaStreamAcquirer(
+          youtubeDl: YoutubeDlChannel(methodChannel: ytdlMethod, eventChannel: ytdlEvents),
+          innerTubeExtractor: YouTubeInnerTubeExtractor(
+            endpoint: Uri.parse('http://127.0.0.1:${server.port}/player'),
           ),
-        ),
-        jobDir: jobDir,
-        speedLimitBytesPerSec: 0,
-        isCancelled: () => false,
-        isPaused: () => false,
-        setActiveRunner: (_) {},
-        setActiveProcessId: (_) {},
-        setActivePhase: (_) {},
-        onTurboProgress: (_, _) {},
-        onYtDlpProgress: (_, _, _, _, _, _) {},
-      );
+          runnerFactory: ({
+            required url,
+            required destinationPath,
+            headers = const <String, String>{},
+            maxConnections = 8,
+            speedLimitBytesPerSec = 0.0,
+            callbacks,
+          }) =>
+              _RecoveryTestRunner(
+                url: url,
+                destinationPath: destinationPath,
+                headers: headers,
+                maxConnections: maxConnections,
+                speedLimitBytesPerSec: speedLimitBytesPerSec,
+                callbacks: callbacks,
+                onRun: (r) async {
+                  r.callbacks?.onError?.call(StateError('HTTP 403'), linkExpired: true, httpStatus: 403);
+                },
+              ),
+        );
 
-      expect(downloadMediaCalls, 1);
-      expect(res.videoPath, endsWith('ytdlp_hls.mp4'));
+        final res = await acquirer.acquireMedia(
+          request: const DownloadJobRequest(
+            id: 'direct_fb_1',
+            url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+            title: 'Direct Fallback',
+            selectedVideoFormat: VideoFormatOption(
+              formatId: '22',
+              resolutionLabel: '720p',
+              height: 720,
+              isProgressive: true,
+              videoUrl: 'https://rr1.googlevideo.com/videoplayback?n=bad',
+            ),
+          ),
+          jobDir: jobDir,
+          speedLimitBytesPerSec: 0,
+          isCancelled: () => false,
+          isPaused: () => false,
+          setActiveRunner: (_) {},
+          setActiveProcessId: (_) {},
+          setActivePhase: (_) {},
+          onTurboProgress: (_, _) {},
+          onYtDlpProgress: (_, _, _, _, _, _) {},
+        );
+
+        expect(seenClientIds, <String?>['5', '3']);
+        expect(extractInfoCalls, 0);
+        expect(downloadMediaCalls, 1);
+        expect(res.videoPath, endsWith('ytdlp_direct.mp4'));
+      });
     });
 
     test('5) StreamDownloadCoordinator clears 9.1MB stale progress and chunks when Turbo attempt fails', () async {
@@ -369,21 +415,14 @@ void main() {
         return null;
       });
       messenger.setMockMethodCallHandler(ytdlMethod, (call) async {
-        if (call.method == 'extractInfo') {
-          return jsonEncode(<String, dynamic>{
-            'id': 'dQw4w9WgXcQ',
-            'title': 'Recovered',
-            'formats': <Map<String, dynamic>>[
-              <String, dynamic>{
-                'format_id': '22',
-                'url': 'https://rr2.googlevideo.com/videoplayback?n=good',
-                'ext': 'mp4',
-                'vcodec': 'avc1.64001F',
-                'acodec': 'mp4a.40.2',
-                'height': 720,
-              },
-            ],
-          });
+        if (call.method == 'downloadMedia') {
+          final args = Map<Object?, Object?>.from(call.arguments as Map);
+          final opts = Map<Object?, Object?>.from(args['options'] as Map);
+          final outTpl = opts['-o'].toString();
+          final jobDir = p.dirname(outTpl);
+          await Directory(jobDir).create(recursive: true);
+          await File(p.join(jobDir, 'ytdlp_recovered.mp4')).writeAsBytes(List<int>.filled(2048, 3), flush: true);
+          return <String, Object?>{'exitCode': 0, 'stdout': 'ok', 'stderr': ''};
         }
         return null;
       });
@@ -421,26 +460,20 @@ void main() {
               speedLimitBytesPerSec: speedLimitBytesPerSec,
               callbacks: callbacks,
               onRun: (r) async {
-                if (r.url.contains('n=stale')) {
-                  r.callbacks?.onProgress?.call(
-                    EngineProgressSnapshot(
-                      downloadedBytes: 9100000,
-                      totalBytes: 50000000,
-                      speedBytesPerSec: 1200000,
-                      etaSeconds: 30,
-                      activeWorkers: 6,
-                      status: DownloadStatus.downloading,
-                      chunks: const <DownloadChunk>[
-                        DownloadChunk(chunkId: 0, startByte: 0, endByte: 9999999, downloadedBytes: 9100000, status: ChunkStatus.active),
-                      ],
-                    ),
-                  );
-                  r.callbacks?.onError?.call(StateError('HTTP 403'), linkExpired: true, httpStatus: 403);
-                  return;
-                }
-                await File(r.destinationPath).parent.create(recursive: true);
-                await File(r.destinationPath).writeAsBytes(List<int>.filled(2048, 3), flush: true);
-                r.callbacks?.onComplete?.call(r.destinationPath, 2048, 0.1);
+                r.callbacks?.onProgress?.call(
+                  EngineProgressSnapshot(
+                    downloadedBytes: 9100000,
+                    totalBytes: 50000000,
+                    speedBytesPerSec: 1200000,
+                    etaSeconds: 30,
+                    activeWorkers: 6,
+                    status: DownloadStatus.downloading,
+                    chunks: const <DownloadChunk>[
+                      DownloadChunk(chunkId: 0, startByte: 0, endByte: 9999999, downloadedBytes: 9100000, status: ChunkStatus.active),
+                    ],
+                  ),
+                );
+                r.callbacks?.onError?.call(StateError('HTTP 403'), linkExpired: true, httpStatus: 403);
               },
             ),
       );
@@ -458,100 +491,111 @@ void main() {
     });
 
     test('6) mergeHeaderMaps deduplicates case-insensitively and refreshed Turbo drops stale ANDROID_VR UA', () async {
-      final merged = mergeHeaderMaps(
-        const <String, String>{'User-Agent': 'OldVR/1.0', 'Accept': '*/*'},
-        const <String, String>{'user-agent': 'FreshUA/2.0'},
-      );
-      expect(merged.containsKey('User-Agent'), isFalse);
-      expect(merged['user-agent'], 'FreshUA/2.0');
-      expect(merged['Accept'], '*/*');
+      await runWithRealHttp(() async {
+        final merged = mergeHeaderMaps(
+          const <String, String>{'User-Agent': 'OldVR/1.0', 'Accept': '*/*'},
+          const <String, String>{'user-agent': 'FreshUA/2.0'},
+        );
+        expect(merged.containsKey('User-Agent'), isFalse);
+        expect(merged['user-agent'], 'FreshUA/2.0');
+        expect(merged['Accept'], '*/*');
 
-      final jobDir = p.join(tempDir.path, 'fresh_hdrs');
-      await Directory(jobDir).create(recursive: true);
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        server.listen((req) async {
+          final cid = req.headers.value('x-youtube-client-name');
+          if (cid == '5') {
+            req.response.statusCode = HttpStatus.forbidden;
+            await req.response.close();
+            return;
+          }
+          req.response.headers.contentType = ContentType.json;
+          req.response.write(jsonEncode(<String, dynamic>{
+            'playabilityStatus': <String, dynamic>{'status': 'OK'},
+            'videoDetails': <String, dynamic>{'videoId': 'dQw4w9WgXcQ', 'title': 'Fresh Headers'},
+            'streamingData': <String, dynamic>{
+              'formats': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'itag': 22,
+                  'url': 'https://rr2.googlevideo.com/videoplayback?n=fresh',
+                  'mimeType': 'video/mp4; codecs="avc1.64001F, mp4a.40.2"',
+                  'height': 720,
+                },
+              ],
+            },
+          }));
+          await req.response.close();
+        });
 
-      messenger.setMockMethodCallHandler(ytdlMethod, (call) async {
-        if (call.method == 'extractInfo') {
-          return jsonEncode(<String, dynamic>{
-            'id': 'dQw4w9WgXcQ',
-            'title': 'Fresh Headers',
-            'formats': <Map<String, dynamic>>[
-              <String, dynamic>{
-                'format_id': '22',
-                'url': 'https://rr2.googlevideo.com/videoplayback?n=fresh',
-                'ext': 'mp4',
-                'vcodec': 'avc1.64001F',
-                'acodec': 'mp4a.40.2',
-                'height': 720,
-                'http_headers': <String, String>{'User-Agent': 'QuickJS-UA/1.0'},
-              },
-            ],
-          });
-        }
-        return null;
-      });
+        final jobDir = p.join(tempDir.path, 'fresh_hdrs');
+        await Directory(jobDir).create(recursive: true);
 
-      final seenAttemptHeaders = <Map<String, String>>[];
-      final acquirer = MediaStreamAcquirer(
-        youtubeDl: YoutubeDlChannel(methodChannel: ytdlMethod, eventChannel: ytdlEvents),
-        runnerFactory: ({
-          required url,
-          required destinationPath,
-          headers = const <String, String>{},
-          maxConnections = 8,
-          speedLimitBytesPerSec = 0.0,
-          callbacks,
-        }) =>
-            _RecoveryTestRunner(
-              url: url,
-              destinationPath: destinationPath,
-              headers: headers,
-              maxConnections: maxConnections,
-              speedLimitBytesPerSec: speedLimitBytesPerSec,
-              callbacks: callbacks,
-              onRun: (r) async {
-                seenAttemptHeaders.add(r.headers);
-                if (seenAttemptHeaders.length == 1) {
-                  r.callbacks?.onError?.call(StateError('HTTP 403'), linkExpired: true, httpStatus: 403);
-                  return;
-                }
-                await File(r.destinationPath).writeAsBytes(const <int>[1, 2, 3], flush: true);
-                r.callbacks?.onComplete?.call(r.destinationPath, 3, 0.02);
-              },
-            ),
-      );
-
-      await acquirer.acquireMedia(
-        request: const DownloadJobRequest(
-          id: 'fresh_hdrs_1',
-          url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
-          title: 'Header Isolation',
-          headers: <String, String>{
-            'User-Agent': YouTubeInnerTubeExtractor.androidVrUserAgent,
-            'X-Custom-VR': 'old',
-          },
-          selectedVideoFormat: VideoFormatOption(
-            formatId: '22',
-            resolutionLabel: '720p',
-            height: 720,
-            isProgressive: true,
-            videoUrl: 'https://rr1.googlevideo.com/videoplayback?n=stale',
+        final seenAttemptHeaders = <Map<String, String>>[];
+        final acquirer = MediaStreamAcquirer(
+          youtubeDl: YoutubeDlChannel(methodChannel: ytdlMethod, eventChannel: ytdlEvents),
+          innerTubeExtractor: YouTubeInnerTubeExtractor(
+            endpoint: Uri.parse('http://127.0.0.1:${server.port}/player'),
           ),
-        ),
-        jobDir: jobDir,
-        speedLimitBytesPerSec: 0,
-        isCancelled: () => false,
-        isPaused: () => false,
-        setActiveRunner: (_) {},
-        setActiveProcessId: (_) {},
-        setActivePhase: (_) {},
-        onTurboProgress: (_, _) {},
-        onYtDlpProgress: (_, _, _, _, _, _) {},
-      );
+          runnerFactory: ({
+            required url,
+            required destinationPath,
+            headers = const <String, String>{},
+            maxConnections = 8,
+            speedLimitBytesPerSec = 0.0,
+            callbacks,
+          }) =>
+              _RecoveryTestRunner(
+                url: url,
+                destinationPath: destinationPath,
+                headers: headers,
+                maxConnections: maxConnections,
+                speedLimitBytesPerSec: speedLimitBytesPerSec,
+                callbacks: callbacks,
+                onRun: (r) async {
+                  seenAttemptHeaders.add(r.headers);
+                  if (seenAttemptHeaders.length == 1) {
+                    r.callbacks?.onError?.call(StateError('HTTP 403'), linkExpired: true, httpStatus: 403);
+                    return;
+                  }
+                  await File(r.destinationPath).writeAsBytes(const <int>[1, 2, 3], flush: true);
+                  r.callbacks?.onComplete?.call(r.destinationPath, 3, 0.02);
+                },
+              ),
+        );
 
-      expect(seenAttemptHeaders.length, 2);
-      expect(seenAttemptHeaders[0]['User-Agent'], contains('youtube.vr.oculus'));
-      expect(seenAttemptHeaders[1]['User-Agent'], 'QuickJS-UA/1.0');
-      expect(seenAttemptHeaders[1].containsKey('X-Custom-VR'), isFalse);
+        await acquirer.acquireMedia(
+          request: const DownloadJobRequest(
+            id: 'fresh_hdrs_1',
+            url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+            title: 'Header Isolation',
+            headers: <String, String>{
+              'User-Agent': YouTubeInnerTubeExtractor.androidVrUserAgent,
+              'X-Custom-VR': 'old',
+            },
+            selectedVideoFormat: VideoFormatOption(
+              formatId: '22',
+              resolutionLabel: '720p',
+              height: 720,
+              isProgressive: true,
+              videoUrl: 'https://rr1.googlevideo.com/videoplayback?n=stale',
+            ),
+          ),
+          jobDir: jobDir,
+          speedLimitBytesPerSec: 0,
+          isCancelled: () => false,
+          isPaused: () => false,
+          setActiveRunner: (_) {},
+          setActiveProcessId: (_) {},
+          setActivePhase: (_) {},
+          onTurboProgress: (_, _) {},
+          onYtDlpProgress: (_, _, _, _, _, _) {},
+        );
+
+        expect(seenAttemptHeaders.length, 2);
+        expect(seenAttemptHeaders[0]['User-Agent'], contains('youtube.vr.oculus'));
+        expect(seenAttemptHeaders[1]['User-Agent'], YouTubeInnerTubeExtractor.androidUserAgent);
+        expect(seenAttemptHeaders[1].containsKey('X-Custom-VR'), isFalse);
+      });
     });
 
     test('7) YouTubeStreamRefresher tries cookiesFile: null first and uses cookies only after failure', () async {

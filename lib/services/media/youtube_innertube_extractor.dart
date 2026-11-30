@@ -37,20 +37,23 @@ class YouTubeInnerTubeExtractor {
       Uri.parse('https://www.youtube.com/youtubei/v1/player?prettyPrint=false');
 
   static const String androidVrUserAgent =
-      'com.google.android.apps.youtube.vr.oculus/1.65.10 '
+      'com.google.android.apps.youtube.vr.oculus/1.61.48 '
       '(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip';
 
   static const String iosUserAgent =
       'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_1 like Mac OS X;)';
 
+  static const String androidUserAgent =
+      'com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip';
+
   static const List<_InnerTubeProfile> _profiles = <_InnerTubeProfile>[
     _InnerTubeProfile(
       clientId: '28',
-      clientVersion: '1.65.10',
+      clientVersion: '1.61.48',
       userAgent: androidVrUserAgent,
       clientBody: <String, Object?>{
         'clientName': 'ANDROID_VR',
-        'clientVersion': '1.65.10',
+        'clientVersion': '1.61.48',
         'deviceMake': 'Oculus',
         'deviceModel': 'Quest 3',
         'osName': 'Android',
@@ -75,7 +78,23 @@ class YouTubeInnerTubeExtractor {
         'gl': 'US',
       },
     ),
+    _InnerTubeProfile(
+      clientId: '3',
+      clientVersion: '20.10.38',
+      userAgent: androidUserAgent,
+      clientBody: <String, Object?>{
+        'clientName': 'ANDROID',
+        'clientVersion': '20.10.38',
+        'osName': 'Android',
+        'osVersion': '14',
+        'androidSdkVersion': 34,
+        'hl': 'en',
+        'gl': 'US',
+      },
+    ),
   ];
+
+  static int get profileCount => _profiles.length;
 
   final FormatRanker _ranker;
   final HttpClient Function()? _httpClientFactory;
@@ -87,6 +106,7 @@ class YouTubeInnerTubeExtractor {
     String url, {
     void Function(void Function() aborter)? onRegisterAbort,
     int startProfileIndex = 0,
+    bool singleProfileOnly = false,
   }) async {
     if (startProfileIndex >= _profiles.length) return null;
     final cleanUrl = url.trim();
@@ -102,7 +122,8 @@ class YouTubeInnerTubeExtractor {
     });
 
     final startIdx = startProfileIndex < 0 ? 0 : startProfileIndex;
-    for (var i = startIdx; i < _profiles.length; i++) {
+    final endIdx = singleProfileOnly ? startIdx + 1 : _profiles.length;
+    for (var i = startIdx; i < endIdx && i < _profiles.length; i++) {
       final profile = _profiles[i];
       if (aborted) return null;
       HttpClient? client;

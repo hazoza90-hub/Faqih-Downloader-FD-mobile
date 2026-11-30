@@ -36,6 +36,7 @@ class _NullInnerTubeExtractor extends YouTubeInnerTubeExtractor {
     String url, {
     void Function(void Function() aborter)? onRegisterAbort,
     int startProfileIndex = 0,
+    bool singleProfileOnly = false,
   }) async =>
       null;
 }

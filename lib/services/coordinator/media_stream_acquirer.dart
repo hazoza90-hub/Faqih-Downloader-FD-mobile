@@ -174,14 +174,15 @@ class MediaStreamAcquirer {
         onResetProgress?.call();
 
         if (YouTubeStreamRefresher.isSingleYouTubeVideo(request.url)) {
-          final refreshed = await _refresher.refreshViaYtDlp(
-            request: request,
-            originalFmt: fmt,
-            originalAudio: audio,
-            isCancelled: isCancelled,
-            setActiveProcessId: setActiveProcessId,
-          );
-          if (refreshed != null) {
+          for (var idx = 1; idx < YouTubeInnerTubeExtractor.profileCount; idx++) {
+            final refreshed = await _refresher.refreshViaInnerTubeProfile(
+              request: request,
+              originalFmt: fmt,
+              originalAudio: audio,
+              profileIndex: idx,
+              isCancelled: isCancelled,
+            );
+            if (refreshed == null) continue;
             try {
               return await _downloadDirectStreams(
                 request: request,
