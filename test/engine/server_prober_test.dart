@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:faqih_downloader_mobile/engine/server_prober.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -47,14 +49,36 @@ void main() {
       expect(result.filename, 'فقيه فيديو.mp4');
     });
 
-    test('extracts clen rapidly for googlevideo.com URLs without network call', () async {
-      final result = await ServerProber().probe(
-        'https://rr1---sn.googlevideo.com/videoplayback?clen=12345678&mime=video/mp4',
-      );
+    test('probes googlevideo.com URLs via 1-KB preflight with clen size', () async {
+      await HttpOverrides.runZoned(() async {
+        final gvServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => gvServer.close(force: true));
+        String? seenRangeQuery;
+        gvServer.listen((req) async {
+          seenRangeQuery = req.uri.queryParameters['range'];
+          req.response.statusCode = HttpStatus.partialContent;
+          req.response.headers.contentType = ContentType.binary;
+          req.response.headers.set('Content-Range', 'bytes 0-1023/12345678');
+          req.response.contentLength = 1024;
+          req.response.add(List<int>.filled(1024, 5));
+          await req.response.close();
+        });
 
-      expect(result.totalSize, 12345678);
-      expect(result.supportsRanges, isTrue);
-      expect(result.httpStatus, 200);
+        final client = HttpClient()
+          ..connectionFactory = (uri, proxyHost, proxyPort) =>
+              Socket.startConnect(InternetAddress.loopbackIPv4, gvServer.port);
+        addTearDown(() => client.close(force: true));
+
+        final result = await ServerProber(httpClient: client).probe(
+          'http://rr1---sn.googlevideo.com/videoplayback?clen=12345678&mime=video/mp4',
+        );
+
+        expect(seenRangeQuery, '0-1023');
+        expect(result.totalSize, 12345678);
+        expect(result.supportsRanges, isTrue);
+        expect(result.httpStatus, 206);
+        expect(result.finalUrl.contains('range='), isFalse);
+      });
     });
 
     test('rejects HTML landing pages when destination has no binary extension', () async {

@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'http_connection_helper.dart';
+
 /// Result returned by [HttpClientFactory.openWithCookieRedirects].
 class HttpRedirectResult {
   const HttpRedirectResult({
@@ -39,55 +41,14 @@ abstract final class HttpClientFactory {
       ..connectionTimeout = connectionTimeout
       ..idleTimeout = idleTimeout
       ..badCertificateCallback = (X509Certificate cert, String host, int port) => true;
-    client.connectionFactory = (Uri uri, String? proxyHost, int? proxyPort) async {
-      if (proxyHost != null) {
-        return Socket.startConnect(proxyHost, proxyPort ?? 80);
-      }
-      final isHttps = uri.scheme.toLowerCase() == 'https';
-      final port = uri.hasPort ? uri.port : (isHttps ? 443 : 80);
-      final preferredType = preferredAddressTypeForUri(uri);
-      if (preferredType != null) {
-        try {
-          final addrs = await InternetAddress.lookup(uri.host, type: preferredType)
-              .timeout(const Duration(seconds: 4));
-          if (addrs.isNotEmpty) {
-            if (!isHttps) {
-              return Socket.startConnect(addrs.first, port);
-            }
-            final rawTask = await Socket.startConnect(addrs.first, port);
-            var cancelled = false;
-            final secureFuture = rawTask.socket.then<Socket>((raw) async {
-              if (cancelled) {
-                raw.destroy();
-                throw const SocketException('Connection cancelled');
-              }
-              final secure = await SecureSocket.secure(
-                raw,
-                host: uri.host,
-                onBadCertificate: (_) => true,
-              );
-              if (cancelled) {
-                secure.destroy();
-                throw const SocketException('Connection cancelled');
-              }
-              return secure;
-            });
-            return ConnectionTask.fromSocket<Socket>(secureFuture, () {
-              cancelled = true;
-              rawTask.cancel();
-            });
-          }
-        } catch (_) {}
-      }
-      if (isHttps) {
-        return SecureSocket.startConnect(
-          uri.host,
-          port,
-          onBadCertificate: (_) => true,
+    client.connectionFactory = (Uri uri, String? proxyHost, int? proxyPort) =>
+        HttpConnectionHelper.connect(
+          uri: uri,
+          proxyHost: proxyHost,
+          proxyPort: proxyPort,
+          connectionTimeout: connectionTimeout,
+          preferredType: preferredAddressTypeForUri(uri),
         );
-      }
-      return Socket.startConnect(uri.host, port);
-    };
     if (maxConnectionsPerHost != null && maxConnectionsPerHost > 0) {
       client.maxConnectionsPerHost = maxConnectionsPerHost;
     }

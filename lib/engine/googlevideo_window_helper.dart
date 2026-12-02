@@ -11,16 +11,18 @@ abstract final class GoogleVideoWindowHelper {
   static bool isGoogleVideoUrl(String url) =>
       (Uri.tryParse(url)?.host.toLowerCase() ?? '').contains('googlevideo.com');
 
+  static String stripRangeParams(String url) => url
+      .replaceAll(RegExp(r'&(range|rn)=[^&]*', caseSensitive: false), '')
+      .replaceAll(RegExp(r'\?(range|rn)=[^&]*&', caseSensitive: false), '?')
+      .replaceAll(RegExp(r'\?(range|rn)=[^&]*$', caseSensitive: false), '');
+
   static String buildWindowUrl(
     String url,
     int startByte,
     int endByte, {
     int? reqNum,
   }) {
-    var cleaned = url
-        .replaceAll(RegExp(r'&(range|rn)=[^&]*', caseSensitive: false), '')
-        .replaceAll(RegExp(r'\?(range|rn)=[^&]*&', caseSensitive: false), '?')
-        .replaceAll(RegExp(r'\?(range|rn)=[^&]*$', caseSensitive: false), '');
+    final cleaned = stripRangeParams(url);
     final sep = cleaned.contains('?') ? '&' : '?';
     final rnPart = reqNum != null ? '&rn=$reqNum' : '';
     return '$cleaned${sep}range=$startByte-$endByte$rnPart';

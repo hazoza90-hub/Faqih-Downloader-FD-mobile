@@ -567,7 +567,10 @@ void main() {
         onProgress: (_, _, _, _, total, _) => recordedTotals.add(total),
       );
 
-      expect(seenStrategies, <Object?>['']);
+      expect(
+        seenStrategies,
+        <Object?>['youtube:player_client=visionos,ios_producer;player_skip=webpage,configs'],
+      );
       expect(recordedTotals, <int>[
         40 * 1024 * 1024, // initial
         40 * 1024 * 1024, // 1.2% ~95MiB ignored!

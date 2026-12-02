@@ -312,7 +312,7 @@ void main() {
       });
     });
 
-    test('5) YouTubeInnerTubeExtractor falls back to IOS client when ANDROID_VR fails', () async {
+    test('5) YouTubeInnerTubeExtractor falls back to IOS_PRODUCER client when VISIONOS fails', () async {
       await runWithRealHttp(() async {
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         addTearDown(() => server.close(force: true));
@@ -321,7 +321,7 @@ void main() {
         server.listen((req) async {
           final clientId = req.headers.value('x-youtube-client-name');
           seenClientIds.add(clientId);
-          if (clientId == '28') {
+          if (clientId == '101') {
             req.response.statusCode = HttpStatus.forbidden;
             await req.response.close();
             return;
@@ -348,7 +348,7 @@ void main() {
           endpoint: Uri.parse('http://127.0.0.1:${server.port}/youtubei/v1/player'),
         );
         final info = await extractor.extract('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
-        expect(seenClientIds, <String?>['28', '5']);
+        expect(seenClientIds, <String?>['101', '92']);
         expect(info, isNotNull);
         expect(info!.title, 'iOS Recovered');
         expect(info.videoFormats.single.videoUrl, 'https://cdn.example.com/ios360.mp4');

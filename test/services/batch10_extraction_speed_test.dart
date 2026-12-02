@@ -173,8 +173,8 @@ void main() {
         );
         final ok = await extractor.extract('https://youtu.be/dQw4w9WgXcQ');
         expect(ok, isNotNull);
-        expect(receivedClientName, '28');
-        expect(receivedBody?['context']?['client']?['clientName'], 'ANDROID_VR');
+        expect(receivedClientName, '101');
+        expect(receivedBody?['context']?['client']?['clientName'], 'VISIONOS');
         expect(ok!.title, 'InnerTube VR Video');
         expect(ok.durationSec, 213);
         expect(ok.thumbnailUrl, 'https://i.ytimg.com/max.jpg');
@@ -277,13 +277,13 @@ void main() {
       expect(seenCalls.length, 4);
       expect(seenCalls.every((c) => c.timeout == 15), isTrue);
       expect(seenCalls.take(3).map((c) => c.strategy).toList(), <String?>[
+        'youtube:player_client=visionos,ios_producer;player_skip=webpage,configs',
         '',
-        null,
-        'youtube:player_client=ios',
+        'youtube:player_client=ios_producer',
       ]);
       expect(seenCalls.take(3).every((c) => c.cookies == null), isTrue);
       expect(seenCalls[3].cookies, '/tmp/cookies.txt');
-      expect(seenCalls[3].strategy, 'youtube:player_client=mweb,web');
+      expect(seenCalls[3].strategy, 'youtube:player_client=tv_samsung,web_embedded,mweb');
     });
 
     test('3) In-memory extraction cache hits immediately, expires after 3 minutes, and caps at 25 entries', () async {

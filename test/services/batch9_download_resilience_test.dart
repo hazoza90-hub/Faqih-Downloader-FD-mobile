@@ -625,9 +625,9 @@ void main() {
       expect(ok.title, 'Recovered After Update');
       expect(updateCalls, 1);
       expect(seenExtractorArgs.take(3).toList(), <Object?>[
+        'youtube:player_client=visionos,ios_producer;player_skip=webpage,configs',
         '',
-        null,
-        'youtube:player_client=ios',
+        'youtube:player_client=ios_producer',
       ]);
 
       // Subsequent permanent failure in same session must NOT trigger updateYoutubeDL again:

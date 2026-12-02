@@ -170,10 +170,10 @@ class YtDlpStreamDownloader {
     final rawCookie = request.cookiesFile?.trim() ?? '';
     final attempts = isYt
         ? <({String? strategy, String? cookie})>[
+            (strategy: 'youtube:player_client=visionos,ios_producer;player_skip=webpage,configs', cookie: null),
             (strategy: '', cookie: null),
-            (strategy: 'youtube:player_client=android_vr,ios', cookie: null),
             if (rawCookie.isNotEmpty)
-              (strategy: 'youtube:player_client=mweb,web', cookie: rawCookie),
+              (strategy: 'youtube:player_client=tv_samsung,web_embedded,mweb', cookie: rawCookie),
           ]
         : (rawCookie.isEmpty
             ? const <({String? strategy, String? cookie})>[
@@ -328,9 +328,11 @@ class YtDlpStreamDownloader {
       if (strictHeight && fmt.height >= 480) {
         final minH = MediaStreamHelpers.minAcceptableHeightFor(fmt.height);
         final range = '[height>=$minH][height<=${fmt.height}]';
+        final tail =
+            'bestvideo[height<=${fmt.height}]+bestaudio/best[height<=${fmt.height}]/best';
         hFallback = family.isNotEmpty
-            ? 'bestvideo$range[vcodec^=$family]+bestaudio/bestvideo$range+bestaudio/best$range'
-            : 'bestvideo$range+bestaudio/best$range';
+            ? 'bestvideo$range[vcodec^=$family]+bestaudio/bestvideo$range+bestaudio/best$range/$tail'
+            : 'bestvideo$range+bestaudio/best$range/$tail';
       } else {
         final codecLayer = (fmt.height > 0 && family.isNotEmpty)
             ? 'bestvideo[height<=${fmt.height}][vcodec^=$family]+bestaudio/'

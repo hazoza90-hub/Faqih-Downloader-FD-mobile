@@ -96,6 +96,7 @@ class AppController extends ChangeNotifier {
   bool _initialized = false;
   bool _nativeReady = false;
   String _ytdlpVersion = '';
+  bool _bgYtdlpUpdated = false;
   bool _isExtracting = false;
   String? _activeExtractProcessId;
   int _jobCounter = 0;
@@ -199,8 +200,23 @@ class AppController extends ChangeNotifier {
       _nativeReady = status.initialized;
       _ytdlpVersion = status.ytdlpVersion;
       notifyListeners();
+      if (_nativeReady && !_bgYtdlpUpdated && VaultStorageActions.isYtdlpVersionOlderThan(_ytdlpVersion)) {
+        _bgYtdlpUpdated = true;
+        unawaited(_silentUpgradeYtDlp());
+      }
     } catch (_) {}
     await _captureHelper.syncOnBoot();
+  }
+
+  Future<void> _silentUpgradeYtDlp() async {
+    try {
+      final res = await _youtubeDl.updateYoutubeDL();
+      final next = res.ytdlpVersion.trim();
+      if (next.isNotEmpty && next.toLowerCase() != 'unknown' && next != _ytdlpVersion) {
+        _ytdlpVersion = next;
+        notifyListeners();
+      }
+    } catch (_) {}
   }
 
   Future<UrlAnalysisResult> analyzeUrl(String rawUrl) async {
@@ -296,19 +312,12 @@ class AppController extends ChangeNotifier {
     Map<String, String> headers = const <String, String>{},
   }) {
     final trimmed = url.trim();
-    _stagedUrls.remove(trimmed);
-    _stagedUrls.remove(url);
+    _stagedUrls..remove(trimmed)..remove(url);
     final req = VaultStorageActions.buildBasicRequest(
       id: 'job_${DateTime.now().millisecondsSinceEpoch}_${++_jobCounter}',
-      url: trimmed,
-      settings: _settings,
-      customTitle: customTitle,
-      durationSec: durationSec,
-      forceMediaPipeline: forceMediaPipeline,
-      preferredVideoHeight: preferredVideoHeight,
-      skipHtmlResolve: skipHtmlResolve,
-      headers: headers,
-      cookiesFile: _effectiveCookiesFile(),
+      url: trimmed, settings: _settings, customTitle: customTitle, durationSec: durationSec,
+      forceMediaPipeline: forceMediaPipeline, preferredVideoHeight: preferredVideoHeight,
+      skipHtmlResolve: skipHtmlResolve, headers: headers, cookiesFile: _effectiveCookiesFile(),
     );
     return _queue!.enqueue(req);
   }
@@ -318,14 +327,9 @@ class AppController extends ChangeNotifier {
     final id = request.id.trim().isEmpty
         ? 'job_${DateTime.now().millisecondsSinceEpoch}_${++_jobCounter}'
         : request.id;
-    return _queue!.enqueue(
-      VaultStorageActions.buildMediaRequest(
-        id: id,
-        request: request,
-        settings: _settings,
-        effectiveCookiesFile: _effectiveCookiesFile(),
-      ),
-    );
+    return _queue!.enqueue(VaultStorageActions.buildMediaRequest(
+      id: id, request: request, settings: _settings, effectiveCookiesFile: _effectiveCookiesFile(),
+    ));
   }
 
   Future<void> updateSettings(AppSettings next) async {
@@ -337,15 +341,12 @@ class AppController extends ChangeNotifier {
     if (langChanged) {
       await translator.setLanguage(next.language);
       _queue?.updateNotificationLabels(
-        pauseLabel: translator.tr('notif_pause_all'),
-        cancelLabel: translator.tr('notif_cancel_all'),
+        pauseLabel: translator.tr('notif_pause_all'), cancelLabel: translator.tr('notif_cancel_all'),
       );
     }
     await _settingsRepo?.save(next);
     _queue?.updateSettings(next);
-    if (captureDirty) {
-      unawaited(_captureHelper.pushAutoSnifferConfig());
-    }
+    if (captureDirty) unawaited(_captureHelper.pushAutoSnifferConfig());
     notifyListeners();
   }
 

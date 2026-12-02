@@ -237,9 +237,9 @@ void main() {
       expect(
         strictWithCodec,
         '136+bestaudio/bestvideo[height>=520][height<=720][vcodec^=avc1]+bestaudio/'
-        'bestvideo[height>=520][height<=720]+bestaudio/best[height>=520][height<=720]',
+        'bestvideo[height>=520][height<=720]+bestaudio/best[height>=520][height<=720]/'
+        'bestvideo[height<=720]+bestaudio/best[height<=720]/best',
       );
-      expect(strictWithCodec.contains('/best[height<=720]/best'), isFalse);
 
       final strictNoCodec = YtDlpStreamDownloader.buildSelector(
         const DownloadJobRequest(id: 's2', url: 'https://youtube.com/watch?v=dQw4w9WgXcQ', title: 'T'),
@@ -249,9 +249,9 @@ void main() {
       );
       expect(
         strictNoCodec,
-        '22/bestvideo[height>=520][height<=720]+bestaudio/best[height>=520][height<=720]',
+        '22/bestvideo[height>=520][height<=720]+bestaudio/best[height>=520][height<=720]/'
+        'bestvideo[height<=720]+bestaudio/best[height<=720]/best',
       );
-      expect(strictNoCodec.contains('/best[height<=720]/best'), isFalse);
     });
 
     test('3) YtDlpStreamDownloader.download uses android_vr,ios -> default -> mweb,web(cookies) and strict selector', () async {
@@ -304,9 +304,9 @@ void main() {
       expect(out, endsWith('ytdlp_720.mp4'));
       expect(seenArgs.length, 3);
       expect(seenArgs.map((e) => e.strategy).toList(), <Object?>[
+        'youtube:player_client=visionos,ios_producer;player_skip=webpage,configs',
         '',
-        'youtube:player_client=android_vr,ios',
-        'youtube:player_client=mweb,web',
+        'youtube:player_client=tv_samsung,web_embedded,mweb',
       ]);
       expect(seenArgs.map((e) => e.cookie).toList(), <Object?>[
         null,
@@ -314,7 +314,10 @@ void main() {
         '/tmp/yt_cookies.txt',
       ]);
       expect(seenArgs.first.format, contains('height>=520'));
-      expect(seenArgs.first.format.toString().contains('/best[height<=720]/best'), isFalse);
+      expect(
+        seenArgs.first.format.toString(),
+        startsWith('136+bestaudio/bestvideo[height>=520][height<=720]'),
+      );
     });
 
     testWidgets('4) HomeAppBar, UrlInputBar, and DownloadJobCard render compactly with LTR metrics in RTL Arabic', (tester) async {

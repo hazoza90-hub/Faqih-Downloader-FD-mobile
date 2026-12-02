@@ -244,6 +244,14 @@ void main() {
         final seenUrls = <Uri>[];
 
         server.listen((req) async {
+          if (req.uri.queryParameters['range'] == '0-1023') {
+            req.response.statusCode = HttpStatus.partialContent;
+            req.response.headers.set('Content-Range', 'bytes 0-1023/262144');
+            req.response.contentLength = 1024;
+            req.response.add(List<int>.filled(1024, 1));
+            await req.response.close();
+            return;
+          }
           seenUrls.add(req.requestedUri);
           req.response.statusCode = HttpStatus.badRequest;
           await req.response.close();

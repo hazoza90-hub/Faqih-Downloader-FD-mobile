@@ -166,9 +166,9 @@ class YoutubeDlBridge(private val appContext: Context) :
             if (!hasFlag(args, options, "--newline")) request.addOption("--newline")
             if (!hasFlag(args, options, "--concurrent-fragments")) request.addOption("--concurrent-fragments", "4")
             if (!hasFlag(args, options, "--extractor-retries")) request.addOption("--extractor-retries", "1")
-            if (!hasFlag(args, options, "--retries")) request.addOption("--retries", "6")
-            if (!hasFlag(args, options, "--fragment-retries")) request.addOption("--fragment-retries", "6")
-            if (!hasFlag(args, options, "--socket-timeout")) request.addOption("--socket-timeout", "15")
+            if (!hasFlag(args, options, "--retries")) request.addOption("--retries", "2")
+            if (!hasFlag(args, options, "--fragment-retries")) request.addOption("--fragment-retries", "3")
+            if (!hasFlag(args, options, "--socket-timeout")) request.addOption("--socket-timeout", "10")
             if (!hasFlag(args, options, "--extractor-args")) applyExtractorArgs(request, url, extractorArgs)
             var i = 0
             while (i < args.size) {
@@ -248,7 +248,7 @@ class YoutubeDlBridge(private val appContext: Context) :
         if (extractorArgs != null) {
             if (extractorArgs.isNotBlank()) request.addOption("--extractor-args", extractorArgs)
         } else if (isYouTubeUrl(url)) {
-            request.addOption("--extractor-args", "youtube:player_client=android_vr;player_skip=webpage,configs")
+            request.addOption("--extractor-args", "youtube:player_client=visionos,ios_producer;player_skip=webpage,configs")
         }
     }
 

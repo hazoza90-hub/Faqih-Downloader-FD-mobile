@@ -206,9 +206,9 @@ void main() {
       expect(outPath, endsWith('ytdlp_ok.mp4'));
       expect(File(p.join(jobDir, 'ytdlp_stale.part')).existsSync(), isFalse);
       expect(attempts, <String>[
+        'youtube:player_client=visionos,ios_producer;player_skip=webpage,configs|NO_COOKIE',
         '|NO_COOKIE',
-        'youtube:player_client=android_vr,ios|NO_COOKIE',
-        'youtube:player_client=mweb,web|/tmp/cookies.txt',
+        'youtube:player_client=tv_samsung,web_embedded,mweb|/tmp/cookies.txt',
       ]);
 
       // Non-YouTube tries with cookies first, then without cookies:

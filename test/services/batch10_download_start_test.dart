@@ -199,7 +199,7 @@ void main() {
       expect(first.title, 'With Cookie /tmp/cookie_a.txt');
       expect(calls.length, 2);
       expect(calls.last.cookies, '/tmp/cookie_a.txt');
-      expect(calls.last.extractorArgs, 'youtube:player_client=mweb,web');
+      expect(calls.last.extractorArgs, 'youtube:player_client=tv_samsung,web_embedded,mweb');
 
       // Different cookiesFile must NOT reuse cache from cookie_a.txt:
       final second = await svc.extractInfo(
@@ -325,9 +325,9 @@ void main() {
       expect(out, endsWith('ytdlp_final.mp4'));
       expect(seen.length, 3);
       expect(seen.map((e) => e.extArgs).toList(), <Object?>[
+        'youtube:player_client=visionos,ios_producer;player_skip=webpage,configs',
         '',
-        'youtube:player_client=android_vr,ios',
-        'youtube:player_client=mweb,web',
+        'youtube:player_client=tv_samsung,web_embedded,mweb',
       ]);
       expect(seen.map((e) => e.cookie).toList(), <Object?>[null, null, '/tmp/cookies.txt']);
     });

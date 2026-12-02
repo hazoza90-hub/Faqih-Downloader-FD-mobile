@@ -52,6 +52,15 @@ void main() {
 
         server.listen((req) async {
           final range = req.uri.queryParameters['range'] ?? '';
+          if (range == '0-1023') {
+            req.response.statusCode = HttpStatus.partialContent;
+            req.response.headers.contentType = ContentType.binary;
+            req.response.headers.set('Content-Range', 'bytes 0-1023/$totalSize');
+            req.response.contentLength = 1024;
+            req.response.add(List<int>.filled(1024, 1));
+            await req.response.close();
+            return;
+          }
           if (range.startsWith('524288-')) {
             req.response.statusCode = HttpStatus.forbidden;
             await req.response.close();

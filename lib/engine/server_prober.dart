@@ -1,9 +1,11 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../core/utils/filename_sanitizer.dart';
+import 'googlevideo_window_helper.dart';
 import 'http_client_factory.dart';
 
 class ProbeException implements Exception {
@@ -70,30 +72,71 @@ class ServerProber {
     if (uri.host.toLowerCase().contains('googlevideo.com')) {
       final clen = int.tryParse(uri.queryParameters['clen'] ?? '');
       if (clen != null && clen > 0) {
-        return ProbeResult(
-          totalSize: clen,
-          supportsRanges: true,
-          filename: _extractUrlFilename(uri),
-          contentType: 'application/octet-stream',
-          finalUrl: url,
-          httpStatus: 200,
-        );
+        return _probeGoogleVideoPreflight(url, uri, clen, headers);
       }
     }
 
     final ownsClient = _injectedClient == null;
     final client = _injectedClient ??
-        HttpClientFactory.create(
-          connectionTimeout: timeout,
-          idleTimeout: timeout,
-        );
+        HttpClientFactory.create(connectionTimeout: timeout, idleTimeout: timeout);
     try {
-      return await _probeWithClient(
-        client,
-        uri,
-        headers: headers,
-        destinationPath: destinationPath,
+      return await _probeWithClient(client, uri, headers: headers, destinationPath: destinationPath);
+    } finally {
+      if (ownsClient) client.close(force: true);
+    }
+  }
+
+  Future<ProbeResult> _probeGoogleVideoPreflight(
+    String url,
+    Uri uri,
+    int clen,
+    Map<String, String> headers,
+  ) async {
+    const preflightTimeout = Duration(seconds: 5);
+    final ownsClient = _injectedClient == null;
+    final client = _injectedClient ??
+        HttpClientFactory.create(connectionTimeout: preflightTimeout, idleTimeout: preflightTimeout);
+    try {
+      final preflightUrl = GoogleVideoWindowHelper.buildWindowUrl(
+        url,
+        0,
+        math.min(clen - 1, 1023),
+        reqNum: 0,
       );
+      final redir = await HttpClientFactory.openWithCookieRedirects(
+        client: client,
+        method: 'GET',
+        uri: Uri.parse(preflightUrl),
+        headers: headers,
+        timeout: preflightTimeout,
+      );
+      final resp = redir.response;
+      final sub = resp.listen((_) {});
+      await sub.cancel();
+
+      final status = resp.statusCode;
+      final cleanFinalUrl = GoogleVideoWindowHelper.stripRangeParams(redir.finalUri.toString());
+      final ct = _parseContentType(resp.headers);
+      final expired = status == HttpStatus.unauthorized ||
+          status == HttpStatus.forbidden ||
+          status == HttpStatus.gone;
+      if (expired || status == HttpStatus.ok || status == HttpStatus.partialContent) {
+        return ProbeResult(
+          totalSize: clen,
+          supportsRanges: true,
+          filename: _extractUrlFilename(uri),
+          contentType: ct.isEmpty ? 'application/octet-stream' : ct,
+          finalUrl: cleanFinalUrl,
+          httpStatus: status,
+          linkExpired: expired,
+          cookieHeader: redir.cookieHeader,
+        );
+      }
+      throw ProbeException('GoogleVideo preflight failed (HTTP $status)', httpStatus: status);
+    } on ProbeException {
+      rethrow;
+    } catch (e) {
+      throw ProbeException('GoogleVideo preflight failed: $e');
     } finally {
       if (ownsClient) client.close(force: true);
     }

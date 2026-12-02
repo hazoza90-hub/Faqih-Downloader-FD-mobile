@@ -76,7 +76,7 @@ void main() {
       HttpOverrides.runZoned(fn, createHttpClient: (ctx) => _RealHttpOverrides().createHttpClient(ctx));
 
   group('Batch 17 YouTube Turbo QuickJS recovery & progress reset', () {
-    test('1) YouTubeInnerTubeExtractor uses ANDROID_VR 1.61.48 and supports 3 profiles with singleProfileOnly', () async {
+    test('1) YouTubeInnerTubeExtractor uses VISIONOS/IOS_PRODUCER/ANDROID_VR 2026 profiles with singleProfileOnly', () async {
       await runWithRealHttp(() async {
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         addTearDown(() => server.close(force: true));
@@ -96,7 +96,7 @@ void main() {
           req.response.headers.contentType = ContentType.json;
           req.response.write(jsonEncode(<String, dynamic>{
             'playabilityStatus': <String, dynamic>{'status': 'OK'},
-            'videoDetails': <String, dynamic>{'videoId': 'dQw4w9WgXcQ', 'title': 'VR 1.61'},
+            'videoDetails': <String, dynamic>{'videoId': 'dQw4w9WgXcQ', 'title': 'VisionOS 1.02'},
             'streamingData': <String, dynamic>{
               'formats': <Map<String, dynamic>>[
                 <String, dynamic>{
@@ -128,25 +128,26 @@ void main() {
         );
 
         expect(seen.length, 3);
-        expect(seen[0].id, '28');
-        expect(seen[0].ver, '1.61.48');
-        expect(seen[0].ua, contains('1.61.48'));
-        expect(seen[0].clientName, 'ANDROID_VR');
-        expect(seen[0].clientVer, '1.61.48');
+        expect(seen[0].id, '101');
+        expect(seen[0].ver, '1.02');
+        expect(seen[0].ua, YouTubeInnerTubeExtractor.visionOsUserAgent);
+        expect(seen[0].clientName, 'VISIONOS');
+        expect(seen[0].clientVer, '1.02');
 
-        expect(seen[1].id, '5');
-        expect(seen[1].ver, '20.10.4');
-        expect(seen[1].clientName, 'IOS');
+        expect(seen[1].id, '92');
+        expect(seen[1].ver, '0.147.945');
+        expect(seen[1].ua, YouTubeInnerTubeExtractor.iosProducerUserAgent);
+        expect(seen[1].clientName, 'IOS_PRODUCER');
 
-        expect(seen[2].id, '3');
-        expect(seen[2].ver, '20.10.38');
-        expect(seen[2].ua, contains('20.10.38'));
-        expect(seen[2].clientName, 'ANDROID');
-        expect(seen[2].clientVer, '20.10.38');
+        expect(seen[2].id, '28');
+        expect(seen[2].ver, '1.61.48');
+        expect(seen[2].ua, contains('1.61.48'));
+        expect(seen[2].clientName, 'ANDROID_VR');
+        expect(seen[2].clientVer, '1.61.48');
       });
     });
 
-    test('2) YtDlpStreamDownloader tries default "" first, then android_vr,ios, then mweb,web with cookies', () async {
+    test('2) YtDlpStreamDownloader tries visionos,ios_producer first, then default "", then tv_samsung with cookies', () async {
       final jobDir = p.join(tempDir.path, 'ytdlp_order');
       await Directory(jobDir).create(recursive: true);
       final attempts = <({Object? strategy, Object? cookie})>[];
@@ -183,14 +184,14 @@ void main() {
       );
 
       expect(attempts.map((a) => a.strategy).toList(), <Object?>[
+        'youtube:player_client=visionos,ios_producer;player_skip=webpage,configs',
         '',
-        'youtube:player_client=android_vr,ios',
-        'youtube:player_client=mweb,web',
+        'youtube:player_client=tv_samsung,web_embedded,mweb',
       ]);
       expect(attempts.map((a) => a.cookie).toList(), <Object?>[null, null, '/tmp/c.txt']);
     });
 
-    test('3) MediaStreamAcquirer recovers immediately via InnerTube IOS->ANDROID profiles without extractInfo', () async {
+    test('3) MediaStreamAcquirer recovers immediately via InnerTube IOS_PRODUCER profile without extractInfo', () async {
       await runWithRealHttp(() async {
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         addTearDown(() => server.close(force: true));
@@ -198,26 +199,21 @@ void main() {
         server.listen((req) async {
           final cid = req.headers.value('x-youtube-client-name');
           seenClientIds.add(cid);
-          if (cid == '5') {
-            req.response.statusCode = HttpStatus.forbidden;
-            await req.response.close();
-            return;
-          }
           req.response.headers.contentType = ContentType.json;
           req.response.write(jsonEncode(<String, dynamic>{
             'playabilityStatus': <String, dynamic>{'status': 'OK'},
-            'videoDetails': <String, dynamic>{'videoId': 'dQw4w9WgXcQ', 'title': 'Android Solved'},
+            'videoDetails': <String, dynamic>{'videoId': 'dQw4w9WgXcQ', 'title': 'Producer Solved'},
             'streamingData': <String, dynamic>{
               'adaptiveFormats': <Map<String, dynamic>>[
                 <String, dynamic>{
                   'itag': 136,
-                  'url': 'https://rr2.googlevideo.com/videoplayback?n=android_ok&itag=136',
+                  'url': 'https://rr2.googlevideo.com/videoplayback?n=producer_ok&itag=136',
                   'mimeType': 'video/mp4; codecs="avc1.4d401f"',
                   'height': 720,
                 },
                 <String, dynamic>{
                   'itag': 140,
-                  'url': 'https://rr2.googlevideo.com/videoplayback?n=android_ok&itag=140',
+                  'url': 'https://rr2.googlevideo.com/videoplayback?n=producer_ok&itag=140',
                   'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
                 },
               ],
@@ -302,21 +298,21 @@ void main() {
           onYtDlpProgress: (_, _, _, _, _, _) {},
         );
 
-        expect(seenClientIds, <String?>['5', '3']);
+        expect(seenClientIds, <String?>['92']);
         expect(resetCount, 1);
         expect(extractInfoCalls, 0);
         expect(downloadMediaCalls, 0);
         expect(runnerUrls, <String>[
           'https://rr1.googlevideo.com/videoplayback?n=vr-unsolved',
-          'https://rr2.googlevideo.com/videoplayback?n=android_ok&itag=136',
-          'https://rr2.googlevideo.com/videoplayback?n=android_ok&itag=140',
+          'https://rr2.googlevideo.com/videoplayback?n=producer_ok&itag=136',
+          'https://rr2.googlevideo.com/videoplayback?n=producer_ok&itag=140',
         ]);
         expect(File(res.videoPath).existsSync(), isTrue);
         expect(res.audioPath, isNotNull);
       });
     });
 
-    test('4) MediaStreamAcquirer goes straight to YtDlpStreamDownloader without extractInfo when all InnerTube profiles fail', () async {
+    test('4) MediaStreamAcquirer goes straight to YtDlpStreamDownloader without extractInfo when backup profile fails', () async {
       await runWithRealHttp(() async {
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         addTearDown(() => server.close(force: true));
@@ -395,7 +391,7 @@ void main() {
           onYtDlpProgress: (_, _, _, _, _, _) {},
         );
 
-        expect(seenClientIds, <String?>['5', '3']);
+        expect(seenClientIds, <String?>['92']);
         expect(extractInfoCalls, 0);
         expect(downloadMediaCalls, 1);
         expect(res.videoPath, endsWith('ytdlp_direct.mp4'));
@@ -503,12 +499,6 @@ void main() {
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         addTearDown(() => server.close(force: true));
         server.listen((req) async {
-          final cid = req.headers.value('x-youtube-client-name');
-          if (cid == '5') {
-            req.response.statusCode = HttpStatus.forbidden;
-            await req.response.close();
-            return;
-          }
           req.response.headers.contentType = ContentType.json;
           req.response.write(jsonEncode(<String, dynamic>{
             'playabilityStatus': <String, dynamic>{'status': 'OK'},
@@ -593,7 +583,7 @@ void main() {
 
         expect(seenAttemptHeaders.length, 2);
         expect(seenAttemptHeaders[0]['User-Agent'], contains('youtube.vr.oculus'));
-        expect(seenAttemptHeaders[1]['User-Agent'], YouTubeInnerTubeExtractor.androidUserAgent);
+        expect(seenAttemptHeaders[1]['User-Agent'], YouTubeInnerTubeExtractor.iosProducerUserAgent);
         expect(seenAttemptHeaders[1].containsKey('X-Custom-VR'), isFalse);
       });
     });

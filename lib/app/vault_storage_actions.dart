@@ -204,6 +204,20 @@ class VaultStorageActions {
         subtitleFontSize: settings.subtitleFontSize,
       );
 
+  static bool isYtdlpVersionOlderThan(
+    String version, {
+    int minYear = 2026,
+    int minMonth = 11,
+  }) {
+    final trimmed = version.trim().toLowerCase();
+    if (trimmed.isEmpty || trimmed == 'unknown') return true;
+    final m = RegExp(r'^(\d{4})\.(\d{1,2})').firstMatch(trimmed);
+    if (m == null) return true;
+    final year = int.tryParse(m.group(1)!) ?? 0;
+    final month = int.tryParse(m.group(2)!) ?? 0;
+    return year < minYear || (year == minYear && month < minMonth);
+  }
+
   static DownloadQueueManager createDefaultQueue({
     required AppSettings settings,
     required ForegroundServiceChannel foregroundService,

@@ -37,9 +37,9 @@ class MediaExtractorService {
   Future<bool>? _inFlightAutoUpdate;
 
   static const List<String?> _ytFallbackStrategies = <String?>[
+    'youtube:player_client=visionos,ios_producer;player_skip=webpage,configs',
     '',
-    null,
-    'youtube:player_client=ios',
+    'youtube:player_client=ios_producer',
   ];
 
   void _throwIfCancelled(String processId) {
@@ -228,7 +228,7 @@ class MediaExtractorService {
             headers: headers,
             playlistItems: playlistItems,
             timeoutSeconds: timeoutSeconds,
-            extractorArgs: 'youtube:player_client=mweb,web',
+            extractorArgs: 'youtube:player_client=tv_samsung,web_embedded,mweb',
           );
           if (_hasUsableStreams(info)) {
             return (usable: info, bestPartial: bestResult, lastError: lastError);

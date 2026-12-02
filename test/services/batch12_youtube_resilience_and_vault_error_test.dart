@@ -118,25 +118,25 @@ void main() {
           endpoint: Uri.parse('http://127.0.0.1:${server.port}/youtubei/v1/player'),
         );
 
-        final vr = await extractor.extract('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
-        expect(vr, isNotNull);
-        expect(calls.last, (id: '28', ver: '1.61.48'));
+        final visionOs = await extractor.extract('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+        expect(visionOs, isNotNull);
+        expect(calls.last, (id: '101', ver: '1.02'));
 
-        final ios = await extractor.extract(
+        final iosProducer = await extractor.extract(
           'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
           startProfileIndex: 1,
         );
-        expect(ios, isNotNull);
-        expect(ios!.videoFormats.single.videoUrl, 'https://cdn.example.com/5.mp4');
-        expect(calls.last, (id: '5', ver: '20.10.4'));
+        expect(iosProducer, isNotNull);
+        expect(iosProducer!.videoFormats.single.videoUrl, 'https://cdn.example.com/92.mp4');
+        expect(calls.last, (id: '92', ver: '0.147.945'));
 
-        final android = await extractor.extract(
+        final androidVr = await extractor.extract(
           'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
           startProfileIndex: 2,
         );
-        expect(android, isNotNull);
-        expect(android!.videoFormats.single.videoUrl, 'https://cdn.example.com/3.mp4');
-        expect(calls.last, (id: '3', ver: '20.10.38'));
+        expect(androidVr, isNotNull);
+        expect(androidVr!.videoFormats.single.videoUrl, 'https://cdn.example.com/28.mp4');
+        expect(calls.last, (id: '28', ver: '1.61.48'));
 
         expect(
           await extractor.extract(
@@ -237,7 +237,7 @@ void main() {
         );
 
         expect(ytdlCalls, 0);
-        expect(seenClientIds, <String?>['5']);
+        expect(seenClientIds, <String?>['92']);
         expect(_RotateTurboRunner.urls, <String>[
           'https://stale.example.com/vr_720.mp4',
           'https://cdn.example.com/ios_720.mp4',

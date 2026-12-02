@@ -36,17 +36,48 @@ class YouTubeInnerTubeExtractor {
   static final Uri _defaultEndpoint =
       Uri.parse('https://www.youtube.com/youtubei/v1/player?prettyPrint=false');
 
+  static const String visionOsUserAgent =
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 '
+      '(KHTML, like Gecko) Version/26.0 Safari/605.1.15';
+
+  static const String iosProducerUserAgent =
+      'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)';
+
   static const String androidVrUserAgent =
       'com.google.android.apps.youtube.vr.oculus/1.61.48 '
       '(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip';
 
-  static const String iosUserAgent =
-      'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_1 like Mac OS X;)';
-
-  static const String androidUserAgent =
-      'com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip';
-
   static const List<_InnerTubeProfile> _profiles = <_InnerTubeProfile>[
+    _InnerTubeProfile(
+      clientId: '101',
+      clientVersion: '1.02',
+      userAgent: visionOsUserAgent,
+      clientBody: <String, Object?>{
+        'clientName': 'VISIONOS',
+        'clientVersion': '1.02',
+        'deviceMake': 'Apple',
+        'deviceModel': 'RealityDevice17,1',
+        'osName': 'visionOS',
+        'osVersion': '26.5.23O471',
+        'hl': 'en',
+        'gl': 'US',
+      },
+    ),
+    _InnerTubeProfile(
+      clientId: '92',
+      clientVersion: '0.147.945',
+      userAgent: iosProducerUserAgent,
+      clientBody: <String, Object?>{
+        'clientName': 'IOS_PRODUCER',
+        'clientVersion': '0.147.945',
+        'deviceMake': 'Apple',
+        'deviceModel': 'iPhone16,2',
+        'osName': 'iPhone',
+        'osVersion': '18.3.2.22D82',
+        'hl': 'en',
+        'gl': 'US',
+      },
+    ),
     _InnerTubeProfile(
       clientId: '28',
       clientVersion: '1.61.48',
@@ -59,35 +90,6 @@ class YouTubeInnerTubeExtractor {
         'osName': 'Android',
         'osVersion': '12L',
         'androidSdkVersion': 32,
-        'hl': 'en',
-        'gl': 'US',
-      },
-    ),
-    _InnerTubeProfile(
-      clientId: '5',
-      clientVersion: '20.10.4',
-      userAgent: iosUserAgent,
-      clientBody: <String, Object?>{
-        'clientName': 'IOS',
-        'clientVersion': '20.10.4',
-        'deviceMake': 'Apple',
-        'deviceModel': 'iPhone16,2',
-        'osName': 'iPhone',
-        'osVersion': '18.3.1.22D72',
-        'hl': 'en',
-        'gl': 'US',
-      },
-    ),
-    _InnerTubeProfile(
-      clientId: '3',
-      clientVersion: '20.10.38',
-      userAgent: androidUserAgent,
-      clientBody: <String, Object?>{
-        'clientName': 'ANDROID',
-        'clientVersion': '20.10.38',
-        'osName': 'Android',
-        'osVersion': '14',
-        'androidSdkVersion': 34,
         'hl': 'en',
         'gl': 'US',
       },
