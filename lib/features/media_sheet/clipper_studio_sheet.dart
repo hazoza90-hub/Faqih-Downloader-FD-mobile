@@ -32,6 +32,35 @@ class ClipperStudioSheet extends StatefulWidget {
   final ClipRange? initialRange;
   final bool enableVideoPlayer;
 
+  /// Picks a progressive <=720p H.264/MP4 stream for smooth ExoPlayer preview with audio.
+  static ({String url, Map<String, String> headers}) pickPreviewSource(
+    YouTubeStreamInfo info,
+  ) {
+    final candidates = info.videoFormats
+        .where((f) =>
+            f.isProgressive &&
+            !f.isHlsOrDash &&
+            !f.isAudioOnly &&
+            f.videoUrl.trim().isNotEmpty)
+        .toList(growable: false);
+    if (candidates.isNotEmpty) {
+      int score(dynamic f) {
+        final h = f.height as int;
+        final vc = (f.vcodec as String).toLowerCase();
+        final ext = (f.ext as String).toLowerCase();
+        var s = (h > 0 && h <= 720) ? 1000 + h : (h > 720 ? 500 - h : 200);
+        if (vc.contains('avc') || vc.contains('h264') || ext == 'mp4') s += 300;
+        return s;
+      }
+      final best = (List.of(candidates)..sort((a, b) => score(b).compareTo(score(a)))).first;
+      return (
+        url: best.videoUrl.trim(),
+        headers: best.videoHeaders.isNotEmpty ? best.videoHeaders : info.videoHeaders,
+      );
+    }
+    return (url: info.videoUrl.trim(), headers: info.videoHeaders);
+  }
+
   @override
   State<ClipperStudioSheet> createState() => _ClipperStudioSheetState();
 }
@@ -44,6 +73,8 @@ class _ClipperStudioSheetState extends State<ClipperStudioSheet> {
   late double _maxSec;
   late double _startSec;
   late double _endSec;
+  DateTime _lastSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
+  double? _lastDraggedTargetSec;
 
   @override
   void initState() {
@@ -60,18 +91,19 @@ class _ClipperStudioSheetState extends State<ClipperStudioSheet> {
         : _maxSec;
     _endSec = rawEnd.clamp(minEndBound, _maxSec);
 
-    if (widget.enableVideoPlayer && widget.streamInfo.videoUrl.isNotEmpty) {
-      unawaited(_initPlayer());
+    final preview = ClipperStudioSheet.pickPreviewSource(widget.streamInfo);
+    if (widget.enableVideoPlayer && preview.url.isNotEmpty) {
+      unawaited(_initPlayer(preview.url, preview.headers));
     } else {
       _previewFailed = true;
     }
   }
 
-  Future<void> _initPlayer() async {
+  Future<void> _initPlayer(String url, Map<String, String> headers) async {
     try {
       final ctrl = VideoPlayerController.networkUrl(
-        Uri.parse(widget.streamInfo.videoUrl),
-        httpHeaders: widget.streamInfo.videoHeaders,
+        Uri.parse(url),
+        httpHeaders: headers,
       );
       _videoController = ctrl;
       await ctrl.initialize();
@@ -115,6 +147,15 @@ class _ClipperStudioSheetState extends State<ClipperStudioSheet> {
     setState(() {
       _endSec = pos.clamp(minEnd, _maxSec);
     });
+  }
+
+  void _seekPreview(double sec, {bool force = false}) {
+    final ctrl = _videoController;
+    if (ctrl == null || !_previewReady) return;
+    final now = DateTime.now();
+    if (!force && now.difference(_lastSeekAt).inMilliseconds < 120) return;
+    _lastSeekAt = now;
+    unawaited(ctrl.seekTo(Duration(milliseconds: (sec * 1000).round())));
   }
 
   void _resetRange() {
@@ -172,41 +213,58 @@ class _ClipperStudioSheetState extends State<ClipperStudioSheet> {
               ),
               if (_previewReady && ctrl != null) ...<Widget>[
                 const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: <Widget>[
-                    IconButton(
-                      tooltip: tr('btn_play'),
-                      onPressed: () {
-                        setState(() {
-                          if (ctrl.value.isPlaying) {
-                            ctrl.pause();
-                          } else {
-                            ctrl.play();
-                          }
-                        });
-                      },
-                      icon: Icon(
-                        ctrl.value.isPlaying
-                            ? Icons.pause_circle_filled_rounded
-                            : Icons.play_circle_fill_rounded,
-                        size: 32,
-                        color: AppColors.accent,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: tr('btn_mute'),
-                      onPressed: () {
-                        setState(() {
-                          _isMuted = !_isMuted;
-                          ctrl.setVolume(_isMuted ? 0.0 : 1.0);
-                        });
-                      },
-                      icon: Icon(
-                        _isMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-                      ),
-                    ),
-                  ],
+                ValueListenableBuilder<VideoPlayerValue>(
+                  valueListenable: ctrl,
+                  builder: (_, value, _) {
+                    final posSec = value.position.inSeconds.clamp(0, _maxSec.round());
+                    return Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: <Widget>[
+                        IconButton(
+                          tooltip: tr('btn_play'),
+                          onPressed: () {
+                            if (value.isPlaying) {
+                              ctrl.pause();
+                            } else {
+                              ctrl.play();
+                            }
+                          },
+                          icon: Icon(
+                            value.isPlaying
+                                ? Icons.pause_circle_filled_rounded
+                                : Icons.play_circle_fill_rounded,
+                            size: 32,
+                            color: AppColors.accent,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: tr('btn_mute'),
+                          onPressed: () {
+                            setState(() {
+                              _isMuted = !_isMuted;
+                              ctrl.setVolume(_isMuted ? 0.0 : 1.0);
+                            });
+                          },
+                          icon: Icon(
+                            _isMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Directionality(
+                          textDirection: TextDirection.ltr,
+                          child: Text(
+                            '${formatDuration(posSec)} / ${formatDuration(_maxSec.round())}',
+                            key: const Key('clipper_live_position'),
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ],
               const SizedBox(height: 12),
@@ -239,10 +297,19 @@ class _ClipperStudioSheetState extends State<ClipperStudioSheet> {
                   final nextEnd = values.end <= minEnd
                       ? minEnd
                       : values.end.clamp(minEnd, _maxSec);
+                  final startDelta = (nextStart - _startSec).abs();
+                  final endDelta = (nextEnd - _endSec).abs();
+                  final movedTarget = startDelta >= endDelta ? nextStart : nextEnd;
+                  _lastDraggedTargetSec = movedTarget;
                   setState(() {
                     _startSec = nextStart;
                     _endSec = nextEnd;
                   });
+                  _seekPreview(movedTarget);
+                },
+                onChangeEnd: (_) {
+                  final target = _lastDraggedTargetSec;
+                  if (target != null) _seekPreview(target, force: true);
                 },
               ),
               Wrap(

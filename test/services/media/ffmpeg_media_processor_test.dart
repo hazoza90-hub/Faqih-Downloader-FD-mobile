@@ -163,7 +163,10 @@ void main() {
         languageCode: 'ar',
         processId: 'p_soft',
       );
-      expect(capturedCalls.last, containsAllInOrder(<String>['-c:s', 'mov_text', '-metadata:s:s:0', 'language=ar']));
+      expect(
+        capturedCalls.last,
+        containsAllInOrder(<String>['-map', '0:v:0', '-map', '0:a?', '-map', '1:0', '-c:v', 'copy', '-c:a', 'copy', '-c:s', 'mov_text', '-metadata:s:s:0', 'language=ara']),
+      );
 
       // 6. Single-pass hard burn + clip (-ss / -t) + progress parsing + AAC fallback on opus/webm
       final ratios = <double>[];

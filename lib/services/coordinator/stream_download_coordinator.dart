@@ -150,9 +150,10 @@ class StreamDownloadCoordinator {
   }
 
   Future<void> pause() async {
-    if (_cancelRequested || _state.status.isTerminal) return;
+    final runner = _activeRunner;
+    if (_cancelRequested || _state.status.isTerminal || runner == null) return;
     _pauseRequested = true;
-    _activeRunner?.pause();
+    runner.pause();
     _emitState(_state.copyWith(
       phase: DownloadPhase.paused,
       status: DownloadStatus.paused,

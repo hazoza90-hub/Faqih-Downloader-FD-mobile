@@ -59,7 +59,11 @@ class MediaPostPipeline {
         headers: request.headers,
         prepareForArabicHardBurn: isHardAr,
       );
-      if (request.subtitleMode == SubtitleMode.hardBurn) {
+      if (subPath.isEmpty ||
+          !File(subPath).existsSync() ||
+          (await File(subPath).readAsString()).trim().isEmpty) {
+        subPath = null;
+      } else if (request.subtitleMode == SubtitleMode.hardBurn) {
         fontsDir = await fontProvisioner.ensureFontsDir(workDir);
       }
       _checkCancelled(isCancelled);
@@ -147,9 +151,13 @@ class MediaPostPipeline {
         clipRange.startSec,
         endSec: clipRange.endSec > 0 ? clipRange.endSec : null,
       );
-      final clippedSubPath = p.join(jobDir, 'sub_clipped.srt');
-      await File(clippedSubPath).writeAsString(clippedSrt, flush: true);
-      subPath = clippedSubPath;
+      if (clippedSrt.trim().isEmpty) {
+        subPath = null;
+      } else {
+        final clippedSubPath = p.join(jobDir, 'sub_clipped.srt');
+        await File(clippedSubPath).writeAsString(clippedSrt, flush: true);
+        subPath = clippedSubPath;
+      }
     }
 
     if (subPath != null && request.subtitleMode == SubtitleMode.hardBurn) {
@@ -248,27 +256,34 @@ class MediaPostPipeline {
         ? 'mp3'
         : request.audioFormat.trim().toLowerCase();
     final sourceExt = p.extension(sourcePath).toLowerCase().replaceFirst('.', '');
+    final clipRange = request.clipRange;
+    final hasClip = clipRange != null && clipRange.isActive;
     var currentPath = sourcePath;
+    var clippedInExtract = false;
 
     if (sourceExt != targetExt) {
       final extracted = p.join(jobDir, 'stage_audio.$targetExt');
       final pid = '${request.id}_audio';
       onTrackProcess(pid);
-      currentPath = await ffmpeg.extractAudio(
-        inputPath: currentPath,
-        outputPath: extracted,
-        format: targetExt,
-        title: request.title,
-        processId: pid,
-        durationSec: durSec,
-        onProgress: (r) => onPhase(DownloadPhase.processingFfmpeg, progress: r),
-      );
-      onTrackProcess(null);
+      try {
+        currentPath = await ffmpeg.extractAudio(
+          inputPath: currentPath,
+          outputPath: extracted,
+          format: targetExt,
+          title: request.title,
+          clipRange: hasClip ? clipRange : null,
+          processId: pid,
+          durationSec: durSec,
+          onProgress: (r) => onPhase(DownloadPhase.processingFfmpeg, progress: r),
+        );
+      } finally {
+        onTrackProcess(null);
+      }
+      clippedInExtract = hasClip;
       _checkCancelled(isCancelled);
     }
 
-    final clipRange = request.clipRange;
-    if (clipRange != null && clipRange.isActive) {
+    if (hasClip && !clippedInExtract) {
       currentPath = await _clipWithFallback(
         inputPath: currentPath,
         outputPath: p.join(jobDir, 'stage_audio_clip.$targetExt'),

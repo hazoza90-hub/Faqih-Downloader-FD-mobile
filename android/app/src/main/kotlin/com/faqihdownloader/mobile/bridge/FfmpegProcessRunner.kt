@@ -39,6 +39,11 @@ class FfmpegProcessRunner(private val appContext: Context) {
             if (libPaths.isNotEmpty()) {
                 env["LD_LIBRARY_PATH"] = libPaths
             }
+            val fontsConf = runCatching { ensureFontConfig() }.getOrNull()
+            if (fontsConf != null) {
+                env["FONTCONFIG_FILE"] = fontsConf.absolutePath
+                fontsConf.parentFile?.let { env["FONTCONFIG_PATH"] = it.absolutePath }
+            }
 
             if (cancelledIds.remove(processId)) {
                 return FfmpegRunResult(exitCode = -1, output = "Cancelled before start")
@@ -152,4 +157,32 @@ class FfmpegProcessRunner(private val appContext: Context) {
         }
         return paths.distinct().joinToString(File.pathSeparator)
     }
+
+    private fun ensureFontConfig(): File {
+        val workDir = File(appContext.filesDir, "downloads_work").apply { mkdirs() }
+        val fontsDir = File(workDir, "fonts").apply { mkdirs() }
+        val fcCacheDir = File(workDir, "fc_cache").apply { mkdirs() }
+        val fontsConf = File(fontsDir, "fonts.conf")
+        if (!fontsConf.isFile || fontsConf.length() == 0L) {
+            val xml = buildString {
+                append("<?xml version=\"1.0\"?>\n")
+                append("<!DOCTYPE fontconfig SYSTEM \"fonts.dtd\">\n")
+                append("<fontconfig>\n")
+                append("  <dir>${xmlEscape(fontsDir.absolutePath)}</dir>\n")
+                append("  <dir>/system/fonts</dir>\n")
+                append("  <cachedir>${xmlEscape(fcCacheDir.absolutePath)}</cachedir>\n")
+                append("</fontconfig>\n")
+            }
+            fontsConf.writeText(xml, Charsets.UTF_8)
+        }
+        return fontsConf
+    }
+
+    private fun xmlEscape(value: String): String =
+        value
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&apos;")
 }

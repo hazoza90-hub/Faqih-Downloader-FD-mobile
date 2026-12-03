@@ -213,9 +213,21 @@ class YouTubeInnerTubeExtractor {
     return info.videoFormats.isEmpty ? null : info;
   }
 
+  static bool _isExplicitOriginalTrack(Map<dynamic, dynamic> track) {
+    final display = track['displayName']?.toString().trim().toLowerCase() ?? '';
+    final rawId = track['id']?.toString().trim().toLowerCase() ?? '';
+    return display.contains('original') || rawId.endsWith('.4');
+  }
+
   void _collectFormats(Object? rawList, {required bool progressive, required List<Map<String, dynamic>> out}) {
     if (rawList is! List) return;
-    for (final raw in rawList.whereType<Map>()) {
+    final rawMaps = rawList.whereType<Map>().toList(growable: false);
+    final hasExplicitOriginal = rawMaps.any((raw) =>
+        UrlDetector.isHttpUrl(raw['url']?.toString().trim() ?? '') &&
+        raw['audioTrack'] is Map &&
+        _isExplicitOriginalTrack(raw['audioTrack'] as Map));
+
+    for (final raw in rawMaps) {
       final url = raw['url']?.toString().trim() ?? '';
       if (!UrlDetector.isHttpUrl(url)) continue;
 
@@ -243,9 +255,10 @@ class YouTubeInnerTubeExtractor {
       };
       if (raw['audioTrack'] is Map) {
         final track = raw['audioTrack'] as Map;
-        final display = track['displayName']?.toString().trim() ?? '';
         final rawId = track['id']?.toString().trim() ?? '';
-        final isOrig = track['audioIsDefault'] == true || display.toLowerCase().contains('original');
+        final isOrig = hasExplicitOriginal
+            ? _isExplicitOriginalTrack(track)
+            : track['audioIsDefault'] == true;
         fmt['language'] = rawId.isNotEmpty ? rawId.split('.').first : 'und';
         fmt['is_original'] = isOrig;
         fmt['language_preference'] = isOrig ? 10 : 0;

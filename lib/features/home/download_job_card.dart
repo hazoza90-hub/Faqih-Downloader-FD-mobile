@@ -26,6 +26,18 @@ class DownloadJobCard extends StatelessWidget {
   final VoidCallback onResume;
   final VoidCallback onCancel;
 
+  bool get _canPauseOrResume {
+    if (job.status == DownloadStatus.paused || job.phase == DownloadPhase.paused) {
+      return true;
+    }
+    if (job.phase == DownloadPhase.downloadingDirect) {
+      return true;
+    }
+    final isMediaDownload = job.phase == DownloadPhase.downloadingVideo ||
+        job.phase == DownloadPhase.downloadingAudio;
+    return isMediaDownload && job.chunks.isNotEmpty;
+  }
+
   @override
   Widget build(BuildContext context) {
     final tr = translator.tr;
@@ -241,15 +253,16 @@ class DownloadJobCard extends StatelessWidget {
           ),
         ),
         if (!job.status.isTerminal) ...<Widget>[
-          IconButton(
-            key: Key(isPaused ? 'job_resume_${job.id}' : 'job_pause_${job.id}'),
-            tooltip: isPaused ? tr('btn_resume') : tr('btn_pause'),
-            onPressed: isPaused ? onResume : onPause,
-            icon: Icon(
-              isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
-              color: isPaused ? AppColors.success : AppColors.warning,
+          if (_canPauseOrResume)
+            IconButton(
+              key: Key(isPaused ? 'job_resume_${job.id}' : 'job_pause_${job.id}'),
+              tooltip: isPaused ? tr('btn_resume') : tr('btn_pause'),
+              onPressed: isPaused ? onResume : onPause,
+              icon: Icon(
+                isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                color: isPaused ? AppColors.success : AppColors.warning,
+              ),
             ),
-          ),
           IconButton(
             key: Key('job_cancel_${job.id}'),
             tooltip: tr('btn_cancel'),

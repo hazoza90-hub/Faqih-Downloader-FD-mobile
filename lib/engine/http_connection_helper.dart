@@ -2,6 +2,8 @@ import 'dart:io';
 
 /// Connects sockets with preferred IP-family binding and Happy Eyeballs fallback.
 abstract final class HttpConnectionHelper {
+  static const Duration maxPreferredFamilyTimeout = Duration(seconds: 3);
+
   static Future<ConnectionTask<Socket>> connect({
     required Uri uri,
     required String? proxyHost,
@@ -21,6 +23,9 @@ abstract final class HttpConnectionHelper {
     final isHttps = uri.scheme.toLowerCase() == 'https';
     final port = uri.hasPort ? uri.port : (isHttps ? 443 : 80);
     if (preferredType != null) {
+      final preferredTimeout = connectionTimeout < maxPreferredFamilyTimeout
+          ? connectionTimeout
+          : maxPreferredFamilyTimeout;
       try {
         final addrs = await (lookupFn ?? _defaultLookup)(uri.host, preferredType);
         if (addrs.isNotEmpty) {
@@ -29,7 +34,7 @@ abstract final class HttpConnectionHelper {
           final socketFuture = () async {
             Socket? raw;
             try {
-              raw = await rawTask.socket.timeout(connectionTimeout);
+              raw = await rawTask.socket.timeout(preferredTimeout);
               if (cancelled) {
                 raw.destroy();
                 throw const SocketException('Connection cancelled');
@@ -39,7 +44,7 @@ abstract final class HttpConnectionHelper {
                 raw,
                 host: uri.host,
                 onBadCertificate: (_) => true,
-              ).timeout(connectionTimeout);
+              ).timeout(preferredTimeout);
               if (cancelled) {
                 secure.destroy();
                 throw const SocketException('Connection cancelled');
@@ -52,12 +57,17 @@ abstract final class HttpConnectionHelper {
               if (cancelled) {
                 throw const SocketException('Connection cancelled');
               }
-              return await (fallbackConnect ?? _defaultFallback)(
+              final sock = await (fallbackConnect ?? _defaultFallback)(
                 uri,
                 port,
                 isHttps,
                 connectionTimeout,
               );
+              if (cancelled) {
+                sock.destroy();
+                throw const SocketException('Connection cancelled');
+              }
+              return sock;
             }
           }();
           return ConnectionTask.fromSocket<Socket>(socketFuture, () {

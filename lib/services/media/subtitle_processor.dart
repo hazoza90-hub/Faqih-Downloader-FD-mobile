@@ -19,12 +19,23 @@ class SubtitleProcessor {
     bool prepareForArabicHardBurn = false,
   }) async {
     final rawText = await _readTrackContent(track, headers);
-    final isVtt = track.ext.toLowerCase() == 'vtt' ||
-        rawText.trimLeft().startsWith('WEBVTT');
+    final lowerExt = track.ext.trim().toLowerCase();
+    final lowerLocal = track.localPath?.trim().toLowerCase() ?? '';
+    final isAss = lowerExt == 'ass' ||
+        lowerExt == 'ssa' ||
+        lowerLocal.endsWith('.ass') ||
+        lowerLocal.endsWith('.ssa') ||
+        isAssContent(rawText);
+    final isVtt = !isAss &&
+        (lowerExt == 'vtt' ||
+            lowerLocal.endsWith('.vtt') ||
+            rawText.replaceFirst('\uFEFF', '').trimLeft().startsWith('WEBVTT'));
 
-    var srt = isVtt
-        ? convertVttToSrt(rawText)
-        : deduplicateRollingCaptions(rawText);
+    var srt = isAss
+        ? convertAssToSrt(rawText)
+        : (isVtt
+            ? convertVttToSrt(rawText)
+            : deduplicateRollingCaptions(rawText));
 
     if (prepareForArabicHardBurn ||
         isArabicLanguage(track.language) ||
@@ -82,6 +93,52 @@ class SubtitleProcessor {
   static bool isArabicLanguage(String languageCode) {
     final norm = languageCode.trim().toLowerCase();
     return norm == 'ar' || norm.startsWith('ar-') || norm.startsWith('ar_');
+  }
+
+  static bool isAssContent(String raw) {
+    final clean = raw.replaceFirst('\uFEFF', '');
+    return clean.contains('[Script Info]') ||
+        (clean.contains('[Events]') && clean.contains('Dialogue:'));
+  }
+
+  /// Converts ASS/SSA `Dialogue:` events into clean sequential SRT cues.
+  static String convertAssToSrt(String assContent) {
+    final lines = assContent
+        .replaceFirst('\uFEFF', '')
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n')
+        .split('\n');
+    var startIdx = 1, endIdx = 2, textIdx = 9;
+    final cues = <_SubtitleCue>[];
+    for (final rawLine in lines) {
+      final line = rawLine.trim();
+      if (line.startsWith('Format:')) {
+        final cols = line.substring(7).split(',').map((c) => c.trim().toLowerCase()).toList();
+        final s = cols.indexOf('start'), e = cols.indexOf('end'), t = cols.indexOf('text');
+        if (s >= 0 && e >= 0 && t > e) { startIdx = s; endIdx = e; textIdx = t; }
+        continue;
+      }
+      if (!line.startsWith('Dialogue:')) continue;
+      final fields = line.substring(9).trimLeft().split(',');
+      if (fields.length <= textIdx) continue;
+      final startSec = _parseSeconds(fields[startIdx]);
+      final endSec = _parseSeconds(fields[endIdx]);
+      if (startSec == null || endSec == null || endSec <= startSec) continue;
+      final cleanText = fields
+          .sublist(textIdx)
+          .join(',')
+          .replaceAll(RegExp(r'\{[^}]*\}'), '')
+          .replaceAll(r'\N', '\n')
+          .replaceAll(r'\n', '\n')
+          .replaceAll(r'\h', ' ');
+      final textLines = cleanText.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+      if (textLines.isEmpty) continue;
+      cues.add(_SubtitleCue(
+        timing: '${_formatSrtTime(startSec)} --> ${_formatSrtTime(endSec)}',
+        lines: textLines,
+      ));
+    }
+    return _formatCues(_deduplicateCueList(cues));
   }
 
   /// Converts WebVTT cues to clean sequential SRT and strips YouTube rolling caption duplicates.

@@ -317,10 +317,22 @@ class YtDlpStreamDownloader {
     AudioTrack? audio, {
     bool strictHeight = false,
   }) {
+    final lang = audio?.language.trim() ?? '';
+    final hasExplicitLang =
+        audio != null && lang.isNotEmpty && lang.toLowerCase() != 'und';
+
     if (request.audioOnly) {
-      return (audio?.formatId.isNotEmpty ?? false)
-          ? '${audio!.formatId}/bestaudio/best'
-          : 'bestaudio/best';
+      if (audio != null && audio.formatId.isNotEmpty) {
+        final isNumericId = RegExp(r'^\d+$').hasMatch(audio.formatId);
+        if (hasExplicitLang && (!audio.isOriginal || isNumericId)) {
+          return 'bestaudio[language^=$lang]/${audio.formatId}/bestaudio/best';
+        }
+        return '${audio.formatId}/bestaudio/best';
+      }
+      if (hasExplicitLang) {
+        return 'bestaudio[language^=$lang]/bestaudio/best';
+      }
+      return 'bestaudio/best';
     }
     if (fmt != null && fmt.formatId.isNotEmpty) {
       final family = MediaStreamHelpers.codecFamilyOf(fmt.vcodec);
@@ -341,9 +353,18 @@ class YtDlpStreamDownloader {
             ? '${codecLayer}bestvideo[height<=${fmt.height}]+bestaudio/best[height<=${fmt.height}]/best'
             : 'best';
       }
-      final hasDubbing =
-          audio != null && !audio.isOriginal && audio.formatId.isNotEmpty;
+      final hasDubbing = audio != null &&
+          !audio.isOriginal &&
+          (hasExplicitLang || audio.formatId.isNotEmpty);
       if (hasDubbing) {
+        if (hasExplicitLang) {
+          final dubAudio = 'bestaudio[language^=$lang]';
+          final vHeight =
+              fmt.height > 0 ? 'bestvideo[height<=${fmt.height}]' : 'bestvideo';
+          final idPair =
+              audio.formatId.isNotEmpty ? '${fmt.formatId}+${audio.formatId}/' : '';
+          return '${fmt.formatId}+$dubAudio/$vHeight+$dubAudio/$idPair$hFallback';
+        }
         return '${fmt.formatId}+${audio.formatId}/$hFallback';
       }
       if (fmt.isProgressive) return '${fmt.formatId}/$hFallback';

@@ -57,6 +57,7 @@ class FfmpegMediaProcessor {
     int bitrateKbps = 192,
     String? title,
     String? artist,
+    ClipRange? clipRange,
     required String processId,
     double? durationSec,
     void Function(double ratio)? onProgress,
@@ -67,16 +68,22 @@ class FfmpegMediaProcessor {
       'm4a' || 'aac' => <String>['-c:a', 'aac', '-b:a', '${bitrateKbps}k', '-movflags', '+faststart'],
       _ => <String>['-c:a', 'copy'],
     };
+    final hasClip = clipRange != null && clipRange.isActive;
+    final clipDur = (hasClip && clipRange.endSec > clipRange.startSec)
+        ? (clipRange.endSec - clipRange.startSec)
+        : null;
     final args = <String>[
       '-y',
+      if (hasClip) ...<String>['-ss', _formatSeconds(clipRange.startSec)],
       '-i', inputPath,
+      if (clipDur != null) ...<String>['-t', _formatSeconds(clipDur)],
       '-vn',
       ...codecArgs,
       if (title != null && title.trim().isNotEmpty) ...<String>['-metadata', 'title=${title.trim()}'],
       if (artist != null && artist.trim().isNotEmpty) ...<String>['-metadata', 'artist=${artist.trim()}'],
       outputPath,
     ];
-    await _run(args, outputPath, processId, durationSec, onProgress);
+    await _run(args, outputPath, processId, clipDur ?? durationSec, onProgress);
     return outputPath;
   }
 
@@ -96,11 +103,21 @@ class FfmpegMediaProcessor {
     }
 
     final ext = p.extension(outputPath).toLowerCase();
-    final audioOut = ext == '.mp3' || ext == '.m4a' || ext == '.aac' || ext == '.opus';
+    final audioOut = ext == '.mp3' ||
+        ext == '.m4a' ||
+        ext == '.aac' ||
+        ext == '.opus' ||
+        ext == '.ogg' ||
+        ext == '.webm';
     final isMp4 = _isMp4Family(outputPath);
     final clipDur = clipRange.endSec > clipRange.startSec
         ? (clipRange.endSec - clipRange.startSec)
         : null;
+    final audioClipCodec = switch (ext) {
+      '.mp3' => 'libmp3lame',
+      '.opus' || '.ogg' || '.webm' => 'libopus',
+      _ => 'aac',
+    };
 
     final args = <String>[
       '-y',
@@ -108,16 +125,49 @@ class FfmpegMediaProcessor {
       '-i', inputPath,
       if (clipDur != null) ...<String>['-t', _formatSeconds(clipDur)],
       if (!accurateReencode)
-        ...const <String>['-c', 'copy']
+        ...const <String>['-c', 'copy', '-avoid_negative_ts', 'make_zero']
       else if (audioOut)
-        ...<String>['-c:a', ext == '.mp3' ? 'libmp3lame' : 'aac', '-b:a', '192k']
+        ...<String>['-c:a', audioClipCodec, '-b:a', '192k']
       else
-        ...const <String>['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-c:a', 'aac', '-b:a', '192k'],
+        ...const <String>[
+          '-c:v', 'libx264',
+          '-preset', 'veryfast',
+          '-crf', '22',
+          '-pix_fmt', 'yuv420p',
+          '-c:a', 'aac',
+          '-b:a', '192k',
+        ],
       if (isMp4) ...const <String>['-movflags', '+faststart'],
       outputPath,
     ];
     await _run(args, outputPath, processId, clipDur, onProgress);
     return outputPath;
+  }
+
+  static String iso6392LanguageFor(String languageCode) {
+    final raw = languageCode.trim().toLowerCase();
+    if (raw.isEmpty) return 'und';
+    final primary = raw.split(RegExp(r'[-_]')).first;
+    const map = <String, String>{
+      'ar': 'ara',
+      'en': 'eng',
+      'fr': 'fra',
+      'de': 'deu',
+      'es': 'spa',
+      'tr': 'tur',
+      'ru': 'rus',
+      'ja': 'jpn',
+      'ko': 'kor',
+      'zh': 'zho',
+      'pt': 'por',
+      'it': 'ita',
+      'hi': 'hin',
+      'ur': 'urd',
+      'id': 'ind',
+    };
+    if (map.containsKey(primary)) return map[primary]!;
+    if (RegExp(r'^[a-z]{3}$').hasMatch(primary)) return primary;
+    return 'und';
   }
 
   Future<String> muxSoftSubtitles({
@@ -132,12 +182,15 @@ class FfmpegMediaProcessor {
     final ext = p.extension(outputPath).toLowerCase();
     final isMkv = ext == '.mkv';
     final subCodec = isMkv ? 'srt' : 'mov_text';
-    final lang = languageCode.trim().isEmpty ? 'und' : languageCode.trim().toLowerCase();
+    final lang = iso6392LanguageFor(languageCode);
 
     final args = <String>[
       '-y',
       '-i', videoPath,
       '-i', subtitlePath,
+      '-map', '0:v:0',
+      '-map', '0:a?',
+      '-map', '1:0',
       '-c:v', 'copy',
       '-c:a', 'copy',
       '-c:s', subCodec,
@@ -176,16 +229,21 @@ class FfmpegMediaProcessor {
   }) async {
     final escapedSub = SubtitleProcessor.escapeForFfmpegFilter(subtitlePath);
     final escapedFonts = SubtitleProcessor.escapeForFfmpegFilter(fontsDir);
+    final subExt = p.extension(subtitlePath).toLowerCase();
+    final isAss = subExt == '.ass' || subExt == '.ssa';
+    final explicitStyle = style?.trim() ?? '';
     final safeSize = subtitleFontSize.clamp(14, 32);
     final alignment = assAlignmentForPosition(subtitlePosition);
-    final effectiveStyle = (style == null || style.trim().isEmpty)
-        ? 'FontName=${SubtitleFontProvisioner.defaultFontFamily},'
+    final effectiveStyle = explicitStyle.isNotEmpty
+        ? explicitStyle
+        : 'FontName=${SubtitleFontProvisioner.defaultFontFamily},'
             'FontSize=$safeSize,Alignment=$alignment,PrimaryColour=&H00FFFFFF,'
-            'OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1'
-        : style.trim();
+            'OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1';
 
-    final filter = "subtitles='$escapedSub':fontsdir='$escapedFonts'"
-        ":charenc=UTF-8:force_style='$effectiveStyle'";
+    final baseFilter = "subtitles='$escapedSub':fontsdir='$escapedFonts':charenc=UTF-8";
+    final filter = (isAss && explicitStyle.isEmpty)
+        ? baseFilter
+        : "$baseFilter:force_style='$effectiveStyle'";
 
     final hasClip = clipRange != null && clipRange.isActive;
     final clipDur = (hasClip && clipRange.endSec > clipRange.startSec)
@@ -201,10 +259,13 @@ class FfmpegMediaProcessor {
       if (hasClip) ...<String>['-ss', _formatSeconds(clipRange.startSec)],
       '-i', videoPath,
       if (clipDur != null) ...<String>['-t', _formatSeconds(clipDur)],
+      '-map', '0:v:0',
+      '-map', '0:a:0?',
       '-vf', filter,
       '-c:v', 'libx264',
       '-preset', 'veryfast',
       '-crf', '22',
+      '-pix_fmt', 'yuv420p',
       ...audioArgs,
       if (_isMp4Family(outputPath)) ...const <String>['-movflags', '+faststart'],
       outputPath,

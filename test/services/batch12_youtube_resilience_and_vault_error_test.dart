@@ -254,7 +254,10 @@ void main() {
           trackId: 'ar_dub', formatId: '140-ar', language: 'ar', label: 'Arabic', url: 'u', isOriginal: false,
         ),
       );
-      expect(dubSel, '137+140-ar/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best');
+      expect(
+        dubSel,
+        '137+bestaudio[language^=ar]/bestvideo[height<=1080]+bestaudio[language^=ar]/137+140-ar/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best',
+      );
 
       final progSel = YtDlpStreamDownloader.buildSelector(
         const DownloadJobRequest(id: '2', url: 'https://youtube.com/watch?v=dQw4w9WgXcQ', title: 'T'),
