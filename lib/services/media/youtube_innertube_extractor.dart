@@ -6,6 +6,7 @@ import '../../core/models/youtube_stream_info.dart';
 import '../../core/utils/url_detector.dart';
 import '../../engine/http_client_factory.dart';
 import 'format_ranker.dart';
+import 'youtube_track_enrichment.dart';
 
 class _InnerTubeProfile {
   const _InnerTubeProfile({
@@ -49,49 +50,27 @@ class YouTubeInnerTubeExtractor {
 
   static const List<_InnerTubeProfile> _profiles = <_InnerTubeProfile>[
     _InnerTubeProfile(
-      clientId: '101',
-      clientVersion: '1.02',
-      userAgent: visionOsUserAgent,
+      clientId: '101', clientVersion: '1.02', userAgent: visionOsUserAgent,
       clientBody: <String, Object?>{
-        'clientName': 'VISIONOS',
-        'clientVersion': '1.02',
-        'deviceMake': 'Apple',
-        'deviceModel': 'RealityDevice17,1',
-        'osName': 'visionOS',
-        'osVersion': '26.5.23O471',
-        'hl': 'en',
-        'gl': 'US',
+        'clientName': 'VISIONOS', 'clientVersion': '1.02', 'deviceMake': 'Apple',
+        'deviceModel': 'RealityDevice17,1', 'osName': 'visionOS', 'osVersion': '26.5.23O471',
+        'userAgent': visionOsUserAgent, 'hl': 'en', 'gl': 'US',
       },
     ),
     _InnerTubeProfile(
-      clientId: '92',
-      clientVersion: '0.147.945',
-      userAgent: iosProducerUserAgent,
+      clientId: '92', clientVersion: '0.147.945', userAgent: iosProducerUserAgent,
       clientBody: <String, Object?>{
-        'clientName': 'IOS_PRODUCER',
-        'clientVersion': '0.147.945',
-        'deviceMake': 'Apple',
-        'deviceModel': 'iPhone16,2',
-        'osName': 'iPhone',
-        'osVersion': '18.3.2.22D82',
-        'hl': 'en',
-        'gl': 'US',
+        'clientName': 'IOS_PRODUCER', 'clientVersion': '0.147.945', 'deviceMake': 'Apple',
+        'deviceModel': 'iPhone16,2', 'osName': 'iPhone', 'osVersion': '18.3.2.22D82',
+        'userAgent': iosProducerUserAgent, 'hl': 'en', 'gl': 'US',
       },
     ),
     _InnerTubeProfile(
-      clientId: '28',
-      clientVersion: '1.61.48',
-      userAgent: androidVrUserAgent,
+      clientId: '28', clientVersion: '1.61.48', userAgent: androidVrUserAgent,
       clientBody: <String, Object?>{
-        'clientName': 'ANDROID_VR',
-        'clientVersion': '1.61.48',
-        'deviceMake': 'Oculus',
-        'deviceModel': 'Quest 3',
-        'osName': 'Android',
-        'osVersion': '12L',
-        'androidSdkVersion': 32,
-        'hl': 'en',
-        'gl': 'US',
+        'clientName': 'ANDROID_VR', 'clientVersion': '1.61.48', 'deviceMake': 'Oculus',
+        'deviceModel': 'Quest 3', 'osName': 'Android', 'osVersion': '12L',
+        'androidSdkVersion': 32, 'userAgent': androidVrUserAgent, 'hl': 'en', 'gl': 'US',
       },
     ),
   ];
@@ -143,6 +122,11 @@ class YouTubeInnerTubeExtractor {
           'videoId': videoId,
           'contentCheckOk': true,
           'racyCheckOk': true,
+          'playbackContext': <String, Object?>{
+            'contentPlaybackContext': <String, Object?>{
+              'html5Preference': 'HTML5_PREF_WANTS',
+            },
+          },
           'context': <String, Object?>{'client': profile.clientBody},
         }));
         final resp = await req.close().timeout(_timeout);
@@ -154,11 +138,20 @@ class YouTubeInnerTubeExtractor {
         final decoded = jsonDecode(await utf8.decodeStream(resp).timeout(_timeout));
         if (aborted) return null;
         if (decoded is! Map) continue;
+        final playerMap = Map<String, dynamic>.from(decoded);
+        final extraFormats = await _fetchHlsExtraFormatsIfNeeded(
+          playerMap,
+          client: client,
+          userAgent: profile.userAgent,
+          isAborted: () => aborted,
+        );
+        if (aborted) return null;
         final parsed = parsePlayerResponse(
-          Map<String, dynamic>.from(decoded),
+          playerMap,
           videoId,
           fallbackUrl: cleanUrl,
           userAgent: profile.userAgent,
+          extraFormats: extraFormats,
         );
         if (parsed != null) return parsed;
       } catch (_) {
@@ -177,6 +170,7 @@ class YouTubeInnerTubeExtractor {
     String videoId, {
     String? fallbackUrl,
     String userAgent = androidVrUserAgent,
+    List<Map<String, dynamic>> extraFormats = const <Map<String, dynamic>>[],
   }) {
     final playability = data['playabilityStatus'];
     if (playability is! Map || playability['status']?.toString() != 'OK') {
@@ -188,12 +182,13 @@ class YouTubeInnerTubeExtractor {
     final normalizedFormats = <Map<String, dynamic>>[];
     _collectFormats(streaming['formats'], progressive: true, out: normalizedFormats);
     _collectFormats(streaming['adaptiveFormats'], progressive: false, out: normalizedFormats);
+    normalizedFormats.addAll(extraFormats);
     if (normalizedFormats.isEmpty) return null;
 
     final videoDetails = data['videoDetails'] is Map
         ? Map<String, dynamic>.from(data['videoDetails'] as Map)
         : const <String, dynamic>{};
-    final captions = _extractCaptions(data['captions']);
+    final captions = YouTubeTrackEnrichment.extractInnerTubeCaptions(data['captions']);
     final watchUrl = 'https://www.youtube.com/watch?v=$videoId';
 
     final normalized = <String, dynamic>{
@@ -207,6 +202,7 @@ class YouTubeInnerTubeExtractor {
       'formats': normalizedFormats,
       'subtitles': captions.manual,
       'automatic_captions': captions.auto,
+      '_captions_enriched': true,
     };
 
     final info = _ranker.parse(normalized, fallbackUrl: fallbackUrl ?? watchUrl);
@@ -214,18 +210,23 @@ class YouTubeInnerTubeExtractor {
   }
 
   static bool _isExplicitOriginalTrack(Map<dynamic, dynamic> track) {
-    final display = track['displayName']?.toString().trim().toLowerCase() ?? '';
+    final display = track['displayName']?.toString().trim() ?? '';
+    final lowerDisplay = display.toLowerCase();
     final rawId = track['id']?.toString().trim().toLowerCase() ?? '';
-    return display.contains('original') || rawId.endsWith('.4');
+    return lowerDisplay.contains('original') ||
+        display.contains('الأصلي') ||
+        rawId.endsWith('.4');
   }
 
   void _collectFormats(Object? rawList, {required bool progressive, required List<Map<String, dynamic>> out}) {
     if (rawList is! List) return;
     final rawMaps = rawList.whereType<Map>().toList(growable: false);
-    final hasExplicitOriginal = rawMaps.any((raw) =>
-        UrlDetector.isHttpUrl(raw['url']?.toString().trim() ?? '') &&
-        raw['audioTrack'] is Map &&
-        _isExplicitOriginalTrack(raw['audioTrack'] as Map));
+    final hasExplicitOriginal = rawMaps.any((raw) {
+      final url = raw['url']?.toString().trim() ?? '';
+      return UrlDetector.isHttpUrl(url) &&
+          ((raw['audioTrack'] is Map && _isExplicitOriginalTrack(raw['audioTrack'] as Map)) ||
+              YouTubeTrackEnrichment.parseAudioXtags(url).acont == 'original');
+    });
 
     for (final raw in rawMaps) {
       final url = raw['url']?.toString().trim() ?? '';
@@ -238,8 +239,7 @@ class YouTubeInnerTubeExtractor {
       final tbrKbps = effectiveBitrate > 0 ? effectiveBitrate / 1000.0 : 0.0;
       var contentLen = int.tryParse('${raw['contentLength'] ?? ''}') ?? 0;
       if (contentLen <= 0) {
-        contentLen =
-            int.tryParse(Uri.tryParse(url)?.queryParameters['clen'] ?? '') ?? 0;
+        contentLen = int.tryParse(Uri.tryParse(url)?.queryParameters['clen'] ?? '') ?? 0;
       }
       final qualityNote = (raw['qualityLabel'] ?? raw['quality'] ?? '').toString().trim();
       final fmt = <String, dynamic>{
@@ -253,13 +253,14 @@ class YouTubeInnerTubeExtractor {
         if (parsedMime.isAudioOnly && tbrKbps > 0) 'abr': tbrKbps,
         'format_note': qualityNote,
       };
-      if (raw['audioTrack'] is Map) {
-        final track = raw['audioTrack'] as Map;
-        final rawId = track['id']?.toString().trim() ?? '';
+      final track = raw['audioTrack'] is Map ? raw['audioTrack'] as Map : null;
+      final rawId = track?['id']?.toString().trim() ?? '';
+      final xtags = parsedMime.isAudioOnly ? YouTubeTrackEnrichment.parseAudioXtags(url) : (lang: null, acont: null);
+      if (track != null || (xtags.lang != null && xtags.lang!.isNotEmpty)) {
         final isOrig = hasExplicitOriginal
-            ? _isExplicitOriginalTrack(track)
-            : track['audioIsDefault'] == true;
-        fmt['language'] = rawId.isNotEmpty ? rawId.split('.').first : 'und';
+            ? ((track != null && _isExplicitOriginalTrack(track)) || xtags.acont == 'original')
+            : (track?['audioIsDefault'] == true || xtags.acont == 'original');
+        fmt['language'] = rawId.isNotEmpty ? rawId.split('.').first : (xtags.lang ?? 'und');
         fmt['is_original'] = isOrig;
         fmt['language_preference'] = isOrig ? 10 : 0;
         if (!isOrig && !qualityNote.toLowerCase().contains('dub')) {
@@ -268,6 +269,70 @@ class YouTubeInnerTubeExtractor {
       }
       out.add(fmt);
     }
+  }
+
+  Future<List<Map<String, dynamic>>> _fetchHlsExtraFormatsIfNeeded(
+    Map<String, dynamic> data, {
+    required HttpClient client,
+    required String userAgent,
+    required bool Function() isAborted,
+  }) async {
+    final playability = data['playabilityStatus'];
+    if (playability is! Map || playability['status']?.toString() != 'OK') {
+      return const <Map<String, dynamic>>[];
+    }
+    final streaming = data['streamingData'];
+    if (streaming is! Map) return const <Map<String, dynamic>>[];
+    final hlsUrl = streaming['hlsManifestUrl']?.toString().trim() ?? '';
+    if (!UrlDetector.isHttpUrl(hlsUrl)) return const <Map<String, dynamic>>[];
+
+    final need = _probeHlsNeed(streaming);
+    if (!need.needAudio && !need.needVideo) return const <Map<String, dynamic>>[];
+
+    try {
+      const hlsTimeout = Duration(seconds: 4);
+      final req = await client.getUrl(Uri.parse(hlsUrl)).timeout(hlsTimeout);
+      req.headers.set(HttpHeaders.userAgentHeader, userAgent);
+      final resp = await req.close().timeout(hlsTimeout);
+      if (isAborted() || resp.statusCode != HttpStatus.ok) {
+        await resp.drain<void>().catchError((_) {});
+        return const <Map<String, dynamic>>[];
+      }
+      final body = await utf8.decodeStream(resp).timeout(hlsTimeout);
+      if (isAborted()) return const <Map<String, dynamic>>[];
+      return YouTubeTrackEnrichment.parseHlsMasterManifest(
+        body,
+        userAgent: userAgent,
+        includeVideo: need.needVideo,
+      );
+    } catch (_) {
+      return const <Map<String, dynamic>>[];
+    }
+  }
+
+  static ({bool needAudio, bool needVideo}) _probeHlsNeed(Map<dynamic, dynamic> streaming) {
+    final audioLangs = <String>{};
+    var hasVideo = false;
+    void scan(Object? list, bool prog) {
+      if (list is! List) return;
+      for (final raw in list.whereType<Map>()) {
+        final url = raw['url']?.toString().trim() ?? '';
+        if (!UrlDetector.isHttpUrl(url)) continue;
+        final mime = _parseMime(raw['mimeType']?.toString() ?? '', progressive: prog);
+        if (!mime.isAudioOnly) { hasVideo = true; continue; }
+        final track = raw['audioTrack'] is Map ? raw['audioTrack'] as Map : null;
+        final rawId = track?['id']?.toString().trim() ?? '';
+        final lang = (rawId.isNotEmpty
+                ? rawId.split('.').first
+                : (YouTubeTrackEnrichment.parseAudioXtags(url).lang ?? ''))
+            .trim()
+            .toLowerCase();
+        if (lang.isNotEmpty && lang != 'und') audioLangs.add(lang.split(RegExp(r'[-_]')).first);
+      }
+    }
+    scan(streaming['formats'], true);
+    scan(streaming['adaptiveFormats'], false);
+    return (needAudio: audioLangs.length <= 1, needVideo: !hasVideo);
   }
 
   static ({String ext, String vcodec, String acodec, bool isAudioOnly}) _parseMime(
@@ -284,64 +349,31 @@ class YouTubeInnerTubeExtractor {
 
     var codecsStr = '';
     for (final part in parts.skip(1)) {
-      final m = RegExp(r'''codecs\s*=\s*"?([^"]+)"?''', caseSensitive: false)
-          .firstMatch(part);
-      if (m != null) {
-        codecsStr = m.group(1)!.trim();
-        break;
-      }
+      final m = RegExp(r'''codecs\s*=\s*"?([^"]+)"?''', caseSensitive: false).firstMatch(part);
+      if (m != null) { codecsStr = m.group(1)!.trim(); break; }
     }
-    final codecList = codecsStr
-        .split(',')
-        .map((c) => c.trim())
-        .where((c) => c.isNotEmpty)
-        .toList(growable: false);
-
+    final codecList = codecsStr.split(',').map((c) => c.trim()).where((c) => c.isNotEmpty).toList(growable: false);
     if (progressive) {
-      final vcodec = codecList.isNotEmpty ? codecList.first : 'avc1';
-      final acodec = codecList.length > 1 ? codecList[1] : 'mp4a.40.2';
-      return (ext: ext, vcodec: vcodec, acodec: acodec, isAudioOnly: false);
+      return (
+        ext: ext,
+        vcodec: codecList.isNotEmpty ? codecList.first : 'avc1',
+        acodec: codecList.length > 1 ? codecList[1] : 'mp4a.40.2',
+        isAudioOnly: false,
+      );
     }
     if (isAudioOnly) {
-      final acodec = codecList.isNotEmpty ? codecList.first : (ext == 'webm' ? 'opus' : 'mp4a.40.2');
-      return (ext: ext, vcodec: 'none', acodec: acodec, isAudioOnly: true);
+      return (
+        ext: ext, vcodec: 'none',
+        acodec: codecList.isNotEmpty ? codecList.first : (ext == 'webm' ? 'opus' : 'mp4a.40.2'),
+        isAudioOnly: true,
+      );
     }
-    final vcodec = codecList.isNotEmpty ? codecList.first : (ext == 'webm' ? 'vp9' : 'avc1');
-    return (ext: ext, vcodec: vcodec, acodec: 'none', isAudioOnly: false);
-  }
-
-  static ({Map<String, List<Map<String, dynamic>>> manual, Map<String, List<Map<String, dynamic>>> auto})
-      _extractCaptions(Object? rawCaptions) {
-    final manual = <String, List<Map<String, dynamic>>>{};
-    final auto = <String, List<Map<String, dynamic>>>{};
-    if (rawCaptions is! Map) return (manual: manual, auto: auto);
-    final renderer = rawCaptions['playerCaptionsTracklistRenderer'];
-    if (renderer is! Map || renderer['captionTracks'] is! List) {
-      return (manual: manual, auto: auto);
-    }
-    for (final raw in (renderer['captionTracks'] as List).whereType<Map>()) {
-      var baseUrl = raw['baseUrl']?.toString().trim() ?? '';
-      if (!UrlDetector.isHttpUrl(baseUrl)) continue;
-      if (!baseUrl.contains('fmt=')) {
-        baseUrl = '$baseUrl${baseUrl.contains('?') ? '&' : '?'}fmt=vtt';
-      }
-      final lang = (raw['languageCode']?.toString() ?? 'und').trim();
-      final nameObj = raw['name'];
-      var name = '';
-      if (nameObj is Map) {
-        name = nameObj['simpleText']?.toString().trim() ?? '';
-        if (name.isEmpty && nameObj['runs'] is List) {
-          name = (nameObj['runs'] as List).whereType<Map>().map((r) => r['text']?.toString() ?? '').join().trim();
-        }
-      }
-      final isAuto = raw['kind']?.toString().toLowerCase() == 'asr';
-      ((isAuto ? auto : manual)[lang] ??= <Map<String, dynamic>>[]).add(<String, dynamic>{
-        'url': baseUrl,
-        'ext': 'vtt',
-        if (name.isNotEmpty) 'name': name,
-      });
-    }
-    return (manual: manual, auto: auto);
+    return (
+      ext: ext,
+      vcodec: codecList.isNotEmpty ? codecList.first : (ext == 'webm' ? 'vp9' : 'avc1'),
+      acodec: 'none',
+      isAudioOnly: false,
+    );
   }
 
   static String _pickBestThumbnail(Object? rawThumbnail) {
